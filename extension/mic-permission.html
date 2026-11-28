@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>hackableai — Microphone</title>
+    <link rel="icon" href="/hackable-icon.svg" type="image/svg+xml" />
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 36rem;
+        margin: 3rem auto;
+        padding: 0 1.25rem;
+        line-height: 1.5;
+        color: #1c1914;
+        background: #f3efe6;
+      }
+      h1 {
+        font-size: 1.35rem;
+      }
+      .card {
+        background: #fffdf8;
+        border: 1px solid #ddd4c4;
+        border-radius: 12px;
+        padding: 1.25rem;
+      }
+      button {
+        margin-top: 1rem;
+        padding: 0.65rem 1rem;
+        border-radius: 10px;
+        border: none;
+        background: #0f6b5c;
+        color: #f5fffb;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #status {
+        margin-top: 1rem;
+        color: #6b6458;
+      }
+      #status.ok {
+        color: #0f6b5c;
+      }
+      #status.err {
+        color: #b45309;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Allow microphone for hackableai</h1>
+      <p>
+        Chrome often blocks mic prompts inside the side panel. Grant access on
+        this page once, then go back to HackerRank and click <strong>Talk</strong>.
+      </p>
+      <button id="grant" type="button">Allow microphone</button>
+      <p id="status">Waiting…</p>
+    </div>
+    <script type="module" src="/src/mic-permission/main.ts"></script>
+  </body>
+</html>

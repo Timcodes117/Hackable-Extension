@@ -1,0 +1,38 @@
+{
+  "name": "hackableai-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -b",
+    "build:scripts": "esbuild src/background.ts --bundle --format=esm --outfile=dist/background.js && esbuild src/content/page.ts --bundle --format=iife --jsx=automatic --minify --outfile=dist/content.js && esbuild src/content/editorWatch.ts --bundle --format=iife --outfile=dist/editorWatch.js",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "border-beam": "^1.4.1",
+    "firebase": "^12.19.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-feather": "^2.0.10",
+    "thinking-orbs": "^0.3.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.1",
+    "eslint": "^9.22.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^15.15.0",
+    "typescript": "~5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vite": "^6.2.2"
+  }
+}

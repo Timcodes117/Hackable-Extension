@@ -1,0 +1,87 @@
+{
+  "manifest_version": 3,
+  "name": "hackableai",
+  "version": "0.1.0",
+  "description": "Socratic HackerRank and LeetCode coach from tryhackable — guides thinking, not full solutions.",
+  "icons": {
+    "16": "hackable-icon.svg",
+    "32": "hackable-icon.svg",
+    "48": "hackable-icon.svg",
+    "128": "hackable-icon.svg"
+  },
+  "action": {
+    "default_title": "Open hackableai",
+    "default_icon": {
+      "16": "hackable-icon.svg",
+      "32": "hackable-icon.svg"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["sidePanel", "activeTab", "storage", "scripting", "identity"],
+  "oauth2": {
+    "client_id": "84714981930-oqo15f15j86tif8k2i0deqmgi6028n3f.apps.googleusercontent.com",
+    "scopes": ["openid", "email", "profile"]
+  },
+  "optional_permissions": [],
+  "host_permissions": [
+    "https://www.hackerrank.com/*",
+    "https://hackerrank.com/*",
+    "https://leetcode.com/*",
+    "https://www.leetcode.com/*",
+    "https://www.googleapis.com/*",
+    "https://*.googleapis.com/*",
+    "https://*.firebaseapp.com/*",
+    "https://identitytoolkit.googleapis.com/*",
+    "https://securetoken.googleapis.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "ws://127.0.0.1:8000/*",
+    "ws://localhost:8000/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "island.html",
+        "hackable-icon.svg",
+        "hackable-icon-black-new.svg",
+        "hackable-icon-white-new.svg",
+        "assets/*"
+      ],
+      "matches": [
+        "https://www.hackerrank.com/*",
+        "https://hackerrank.com/*",
+        "https://leetcode.com/*",
+        "https://www.leetcode.com/*"
+      ]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.hackerrank.com/*",
+        "https://hackerrank.com/*",
+        "https://leetcode.com/*",
+        "https://www.leetcode.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.hackerrank.com/*",
+        "https://hackerrank.com/*",
+        "https://leetcode.com/*",
+        "https://www.leetcode.com/*"
+      ],
+      "js": ["editorWatch.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

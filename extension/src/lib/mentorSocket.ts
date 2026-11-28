@@ -1,0 +1,174 @@
+import type { ProblemContext } from '../adapters/types'
+import type { HistoryTurn } from './chatStore'
+import type { EditResult, EditorEdit } from './editorOps'
+import type { SessionCard } from './sessionCard'
+import type { LearnerProfile } from './userProfile'
+
+export type WireLearner = {
+  name?: string
+  spoken_languages: LearnerProfile['spokenLanguages']
+  skill_level: LearnerProfile['skillLevel']
+  skills: string[]
+}
+
+export function learnerToWire(learner: LearnerProfile | null): WireLearner | undefined {
+  if (!learner) return undefined
+  return {
+    name: learner.name || undefined,
+    spoken_languages: learner.spokenLanguages,
+    skill_level: learner.skillLevel,
+    skills: learner.skills,
+  }
+}
+
+export type SessionHandoff = {
+  switched_problem: boolean
+  previous_solved: boolean
+  previous_title: string | null
+}
+
+/** JSON control frames. Mic audio goes out as binary frames via sendAudio(). */
+export type ClientMsg =
+  /** Also sent on an open socket to switch problems: the backend starts fresh. */
+  | {
+      type: 'session.start'
+      context?: ProblemContext
+      history?: HistoryTurn[]
+      card?: SessionCard
+      learner?: WireLearner
+      handoff?: SessionHandoff
+      api_key?: string
+      gateway_token?: string
+      id_token?: string
+      google_access_token?: string
+    }
+  | { type: 'context.update'; context: ProblemContext }
+  | { type: 'user.message'; text: string }
+  | {
+      type: 'user.screenshot'
+      image_base64: string
+      mime_type: 'image/jpeg' | 'image/png' | 'image/webp'
+      text?: string
+    }
+  | { type: 'audio.end' }
+  | { type: 'editor.result'; data: EditResult & { call_id: string } }
+
+export type ServerMsg = {
+  type:
+    | 'session.ready'
+    | 'session.error'
+    | 'session.status'
+    | 'mentor.text'
+    | 'transcript.partial'
+    | 'audio.end'
+    | 'audio.interrupted'
+    | 'editor.edit'
+    | 'pong'
+  text?: string
+  error?: string
+  data?: Record<string, unknown>
+}
+
+export type MentorSocketHandlers = {
+  onReady?: (msg: ServerMsg) => void
+  onStatus?: (text: string) => void
+  onMentorText?: (text: string) => void
+  onTranscript?: (text: string) => void
+  /** 24 kHz s16le mono PCM from the mentor. */
+  onAudioChunk?: (pcm: ArrayBuffer) => void
+  onAudioEnd?: () => void
+  onAudioInterrupted?: () => void
+  onEditorEdit?: (edit: EditorEdit) => void
+  onError?: (error: string) => void
+  onClose?: () => void
+}
+
+export class MentorSocket {
+  private ws: WebSocket | null = null
+  private readonly url: string
+  private readonly handlers: MentorSocketHandlers
+
+  constructor(url: string, handlers: MentorSocketHandlers = {}) {
+    this.url = url
+    this.handlers = handlers
+  }
+
+  get connected() {
+    return this.ws?.readyState === WebSocket.OPEN
+  }
+
+  connect(): Promise<void> {
+    if (this.connected) return Promise.resolve()
+
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.url)
+      ws.binaryType = 'arraybuffer'
+      this.ws = ws
+
+      ws.onopen = () => resolve()
+      ws.onerror = () => reject(new Error('WebSocket connection failed'))
+      ws.onclose = () => {
+        // close() clears this.ws first, so only unexpected drops reach onClose.
+        if (this.ws !== ws) return
+        this.ws = null
+        this.handlers.onClose?.()
+      }
+      ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          this.handlers.onAudioChunk?.(ev.data)
+          return
+        }
+        let msg: ServerMsg
+        try {
+          msg = JSON.parse(String(ev.data)) as ServerMsg
+        } catch {
+          this.handlers.onError?.('Invalid server message')
+          return
+        }
+        switch (msg.type) {
+          case 'session.ready':
+            this.handlers.onReady?.(msg)
+            break
+          case 'session.status':
+            this.handlers.onStatus?.(msg.text || msg.error || '')
+            break
+          case 'mentor.text':
+            if (msg.text) this.handlers.onMentorText?.(msg.text)
+            break
+          case 'transcript.partial':
+            if (msg.text) this.handlers.onTranscript?.(msg.text)
+            break
+          case 'audio.end':
+            this.handlers.onAudioEnd?.()
+            break
+          case 'audio.interrupted':
+            this.handlers.onAudioInterrupted?.()
+            break
+          case 'editor.edit':
+            if (msg.data) this.handlers.onEditorEdit?.(msg.data as unknown as EditorEdit)
+            break
+          case 'session.error':
+            this.handlers.onError?.(msg.error || 'Unknown session error')
+            break
+        }
+      }
+    })
+  }
+
+  /** Returns false instead of throwing when the socket is not open. */
+  send(msg: ClientMsg): boolean {
+    if (!this.connected) return false
+    this.ws!.send(JSON.stringify(msg))
+    return true
+  }
+
+  sendAudio(pcm: ArrayBuffer): void {
+    if (this.connected) this.ws!.send(pcm)
+  }
+
+  close() {
+    const ws = this.ws
+    this.ws = null
+    ws?.close()
+  }
+}
