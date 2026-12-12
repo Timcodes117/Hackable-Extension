@@ -22,7 +22,7 @@ import {
 } from '../lib/sessionCard'
 import { applyEditorEdit, type EditResult, type EditorEdit } from '../lib/editorOps'
 import { looksSolved } from '../lib/runStatus'
-import { GATEWAY_TOKEN, WS_URL } from '../lib/appConfig'
+import { GATEWAY_TOKEN, WS_URL, formatTimeLeft } from '../lib/appConfig'
 import { captureProblemTab } from '../lib/captureTab'
 import {
   bindSessionTab,
@@ -106,6 +106,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   const [autoListen, setAutoListen] = useState(true)
   const [userName, setUserName] = useState<string | null>(null)
   const [modelName, setModelName] = useState<string | null>(null)
+  const [timeLeft, setTimeLeft] = useState<string | null>(null)
   const [pendingCode, setPendingCode] = useState<Extract<EditorEdit, { action: 'write_code' }> | null>(null)
   const [pendingShot, setPendingShot] = useState<{ call_id: string; reason: string } | null>(null)
   /** ask = approve each mentor request; session = mentor may capture until Stop. */
@@ -664,6 +665,12 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         onStatus: (text) => {
           if (text) setStatus(text)
         },
+        onTimer: (t) => setTimeLeft(formatTimeLeft(t.remaining_s)),
+        onLimit: (limit) => {
+          setTimeLeft(null)
+          push('system', limit.text)
+          setStatus(limit.text)
+        },
         onMentorText: (text) => appendMentor(text),
         onTranscript: (text) => {
           markHearing()
@@ -695,6 +702,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
           clearHearing()
           setConnected(false)
           setListening(false)
+          setTimeLeft(null)
           micRef.current?.stop()
           micRef.current = null
           setStatus('Disconnected')
@@ -766,6 +774,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     setConnected(false)
     setBusy(false)
     setModelName(null)
+    setTimeLeft(null)
     setPendingShot(null)
     setShotPolicyTo('ask')
     setStatus('Stopped')
@@ -1043,6 +1052,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         userName={userName}
         problemLabel={problemLabel}
         modelName={modelName}
+        timeLeft={timeLeft}
         listening={listening}
         hearing={hearing}
         connected={connected}
@@ -1111,7 +1121,9 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
             </p>
           </div>
         </div>
-        <p className={`pill ${connected ? 'on' : ''} ${listening ? 'live' : ''}`}>{status}</p>
+        <p className={`pill ${connected ? 'on' : ''} ${listening ? 'live' : ''}`}>
+          {timeLeft ? `${status} · ${timeLeft} left` : status}
+        </p>
       </header>
       {panelBody}
     </div>

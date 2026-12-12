@@ -58,6 +58,8 @@ export type ServerMsg = {
     | 'session.ready'
     | 'session.error'
     | 'session.status'
+    | 'session.timer'
+    | 'session.limit'
     | 'mentor.text'
     | 'transcript.partial'
     | 'audio.end'
@@ -69,9 +71,26 @@ export type ServerMsg = {
   data?: Record<string, unknown>
 }
 
+/** Server-side countdown. The server owns the clock; the panel only shows it. */
+export type SessionTimer = {
+  plan: 'trial' | 'pro' | 'byok'
+  remaining_s: number
+  elapsed_s: number
+  limit_s: number
+}
+
+export type SessionLimit = {
+  reason: 'trial_used' | 'pro_minutes_used' | 'session_max'
+  plan: 'trial' | 'pro' | 'byok'
+  text: string
+}
+
 export type MentorSocketHandlers = {
   onReady?: (msg: ServerMsg) => void
   onStatus?: (text: string) => void
+  onTimer?: (timer: SessionTimer) => void
+  /** The session ran out of time or minutes; the server closes the socket next. */
+  onLimit?: (limit: SessionLimit) => void
   onMentorText?: (text: string) => void
   onTranscript?: (text: string) => void
   /** 24 kHz s16le mono PCM from the mentor. */
@@ -131,6 +150,15 @@ export class MentorSocket {
             break
           case 'session.status':
             this.handlers.onStatus?.(msg.text || msg.error || '')
+            break
+          case 'session.timer':
+            if (msg.data) this.handlers.onTimer?.(msg.data as unknown as SessionTimer)
+            break
+          case 'session.limit':
+            this.handlers.onLimit?.({
+              ...(msg.data as unknown as Omit<SessionLimit, 'text'>),
+              text: msg.text || 'Session limit reached',
+            })
             break
           case 'mentor.text':
             if (msg.text) this.handlers.onMentorText?.(msg.text)

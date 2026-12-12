@@ -1,7 +1,21 @@
 /** Must match backend HACKABLEAI_TOKEN. Not a Gemini key. */
 export const GATEWAY_TOKEN = 'change-me-local'
 
-export const WS_URL = 'ws://127.0.0.1:8000/ws/mentor'
+/**
+ * Mentor socket. Set VITE_WS_URL at build time to point at the Cloudflare
+ * Worker, e.g. VITE_WS_URL=wss://hackable-mentor.<account>.workers.dev/ws/mentor.
+ * Falls back to the local FastAPI backend. Optional chaining keeps esbuild
+ * bundles (no import.meta.env there) working.
+ */
+export const WS_URL: string =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL ||
+  'ws://127.0.0.1:8000/ws/mentor'
+
+/** "4:05" from seconds. */
+export function formatTimeLeft(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
 
 /**
  * Chrome App OAuth client from Google Cloud (type: Chrome app, this extension id).
