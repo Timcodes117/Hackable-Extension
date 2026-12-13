@@ -2,14 +2,14 @@
 export const GATEWAY_TOKEN = 'change-me-local'
 
 /**
- * Mentor socket. Set VITE_WS_URL at build time to point at the Cloudflare
- * Worker, e.g. VITE_WS_URL=wss://hackable-mentor.<account>.workers.dev/ws/mentor.
- * Falls back to the local FastAPI backend. Optional chaining keeps esbuild
- * bundles (no import.meta.env there) working.
+ * Mentor socket, set at build time (see vite.config.ts):
+ * - `npm run build` needs VITE_WS_URL=wss://… (the Cloudflare Worker), e.g. in
+ *   `.env.production.local`. The build fails without it.
+ * - `npm run build:local` uses `.env.localdev` (local FastAPI or wrangler dev).
+ * Empty in esbuild bundles (no import.meta.env there); only the panel connects.
  */
 export const WS_URL: string =
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL ||
-  'ws://127.0.0.1:8000/ws/mentor'
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL || ''
 
 /** "4:05" from seconds. */
 export function formatTimeLeft(seconds: number): string {

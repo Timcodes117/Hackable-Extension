@@ -68,8 +68,17 @@ export type ServerMsg = {
     | 'pong'
   text?: string
   error?: string
+  /** On session.error: a machine-readable reason, e.g. 'auth' or a limit reason. */
+  code?: string
   data?: Record<string, unknown>
 }
+
+/** Close codes the Worker uses to say why it ended a session. */
+export const CLOSE_AUTH = 4401
+export const CLOSE_LIMIT = 4402
+export const CLOSE_REPLACED = 4000
+
+const LIMIT_REASONS = new Set(['trial_used', 'pro_minutes_used', 'session_max'])
 
 /** Server-side countdown. The server owns the clock; the panel only shows it. */
 export type SessionTimer = {
@@ -99,7 +108,8 @@ export type MentorSocketHandlers = {
   onAudioInterrupted?: () => void
   onEditorEdit?: (edit: EditorEdit) => void
   onError?: (error: string) => void
-  onClose?: () => void
+  /** Only for drops we did not ask for. `code` says why (see CLOSE_*). */
+  onClose?: (code: number, reason: string) => void
 }
 
 export class MentorSocket {
@@ -126,11 +136,11 @@ export class MentorSocket {
 
       ws.onopen = () => resolve()
       ws.onerror = () => reject(new Error('WebSocket connection failed'))
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         // close() clears this.ws first, so only unexpected drops reach onClose.
         if (this.ws !== ws) return
         this.ws = null
-        this.handlers.onClose?.()
+        this.handlers.onClose?.(ev.code, ev.reason)
       }
       ws.onmessage = (ev) => {
         if (ev.data instanceof ArrayBuffer) {
@@ -176,6 +186,8 @@ export class MentorSocket {
             if (msg.data) this.handlers.onEditorEdit?.(msg.data as unknown as EditorEdit)
             break
           case 'session.error':
+            // The Worker also sends session.limit with the same text; show it once.
+            if (msg.code && LIMIT_REASONS.has(msg.code)) break
             this.handlers.onError?.(msg.error || 'Unknown session error')
             break
         }

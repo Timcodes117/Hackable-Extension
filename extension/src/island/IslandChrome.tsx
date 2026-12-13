@@ -85,7 +85,7 @@ function liveCaption(
   modelName: string | null | undefined,
   timeLeft?: string | null,
 ): { text: string; status: boolean } {
-  if (!connected && !busy) return { text: 'Disconnected', status: true }
+  if (!connected && !busy) return { text: 'Tap the mic to start', status: true }
   if (!connected || (busy && !modelName)) return { text: 'Starting…', status: true }
   if (hearing) return { text: 'Listening', status: true }
   if (busy) return { text: 'Thinking…', status: true }

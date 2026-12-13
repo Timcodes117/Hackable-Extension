@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:local": "vite build --mode localdev",
     "typecheck": "tsc -b",
     "build:scripts": "esbuild src/background.ts --bundle --format=esm --outfile=dist/background.js && esbuild src/content/page.ts --bundle --format=iife --jsx=automatic --minify --outfile=dist/content.js && esbuild src/content/editorWatch.ts --bundle --format=iife --outfile=dist/editorWatch.js",
     "lint": "eslint .",

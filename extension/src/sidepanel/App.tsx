@@ -33,7 +33,14 @@ import {
   type SessionYieldMessage,
 } from '../lib/sessionTab'
 import { getMentorAuth } from '../lib/googleAuth'
-import { MentorSocket, learnerToWire, type SessionHandoff } from '../lib/mentorSocket'
+import {
+  CLOSE_AUTH,
+  CLOSE_LIMIT,
+  CLOSE_REPLACED,
+  MentorSocket,
+  learnerToWire,
+  type SessionHandoff,
+} from '../lib/mentorSocket'
 import { loadSessionGeminiKey } from '../lib/sessionKey'
 import {
   extractContext,
@@ -54,6 +61,8 @@ type ChatItem = {
 type PageMessage = EditorChangedMessage | { type: 'RUN_OUTPUT_CHANGED' }
 
 /** Live ASR often sends word pieces with no leading space. */
+const MAX_RECONNECTS = 3
+
 function joinMentorText(prev: string, next: string): string {
   if (!next) return prev
   if (!prev) return spaceSpoken(next)
@@ -132,6 +141,9 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   const monacoLangRef = useRef<string | null>(null)
   const learnerRef = useRef<LearnerProfile | null>(null)
   const startingRef = useRef(false)
+  // Auto-reconnect after a network drop (not after the server ends the session).
+  const reconnectRef = useRef<{ attempts: number; timer: number | null }>({ attempts: 0, timer: null })
+  const startSessionRef = useRef<(() => Promise<void>) | null>(null)
   const ownerIdRef = useRef(
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -641,6 +653,14 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
 
   async function startSession() {
     if (socketRef.current?.connected || startingRef.current) return
+    if (!WS_URL) {
+      const msg = 'This build has no mentor server URL (VITE_WS_URL). Rebuild the extension.'
+      setStatus(msg)
+      push('system', msg)
+      return
+    }
+    if (reconnectRef.current.timer != null) window.clearTimeout(reconnectRef.current.timer)
+    reconnectRef.current.timer = null
     startingRef.current = true
     setBusy(true)
     try {
@@ -653,6 +673,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
 
       const socket = new MentorSocket(WS_URL, {
         onReady: (msg) => {
+          reconnectRef.current.attempts = 0
           setBusy(false)
           setModelName(msg.data?.stub ? 'Mentor' : String(msg.data?.model || 'gemini'))
           setStatus(
@@ -697,15 +718,51 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
           setStatus(error)
           setBusy(false)
         },
-        onClose: () => {
+        onClose: (code) => {
+          // The server (or the network) ended it. Reset so Start works again.
+          startingRef.current = false
+          if (socketRef.current === socket) socketRef.current = null
+          playerRef.current.stop()
           endMentorStream()
           clearHearing()
           setConnected(false)
           setListening(false)
+          setBusy(false)
           setTimeLeft(null)
           micRef.current?.stop()
           micRef.current = null
-          setStatus('Disconnected')
+          if (code === CLOSE_AUTH) {
+            // The server already explained why in a session.error.
+            setStatus('Sign-in needed — open setup and sign in again')
+            return
+          }
+          if (code === CLOSE_LIMIT) {
+            // onLimit already showed the message; keep it as the status.
+            return
+          }
+          if (code === CLOSE_REPLACED) {
+            setStatus('Session moved to another tab')
+            push('system', 'Session moved to another tab')
+            return
+          }
+          if (code === 1000) {
+            setStatus('Session ended')
+            return
+          }
+          const retry = reconnectRef.current
+          if (retry.attempts < MAX_RECONNECTS) {
+            retry.attempts += 1
+            const delay = 1000 * 2 ** (retry.attempts - 1)
+            setStatus(`Connection lost — reconnecting (${retry.attempts}/${MAX_RECONNECTS})…`)
+            retry.timer = window.setTimeout(() => {
+              retry.timer = null
+              void startSessionRef.current?.()
+            }, delay)
+            return
+          }
+          retry.attempts = 0
+          setStatus('Disconnected — press Start to try again')
+          push('system', 'Lost the connection to the mentor. Press Start to try again.')
         },
       })
       socketRef.current = socket
@@ -735,6 +792,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         }
       }
       startMentorFor(latest, prior)
+      startingRef.current = false
       setStatus('Waiting for mentor…')
     } catch (err) {
       startingRef.current = false
@@ -749,13 +807,12 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     }
   }
 
-  useEffect(() => {
-    if (shell !== 'island') return
-    void startSession()
-  }, [shell])
+  startSessionRef.current = startSession
 
   const stopSession = useCallback(() => {
     startingRef.current = false
+    if (reconnectRef.current.timer != null) window.clearTimeout(reconnectRef.current.timer)
+    reconnectRef.current = { attempts: 0, timer: null }
     void releaseLiveSession(ownerIdRef.current)
     const key = chatKeyRef.current
     if (key) {

@@ -60,7 +60,7 @@ npm run db:migrate:local
 npm run dev                           # ws://localhost:8787/ws/mentor
 ```
 
-Build the extension against it with `VITE_WS_URL=ws://localhost:8787/ws/mentor npm run build`.
+Build the extension against it by setting `VITE_WS_URL=ws://localhost:8787/ws/mentor` in `extension/.env.localdev` and running `npm run build:local`.
 
 ## Deploy
 
