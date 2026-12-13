@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+GEMINI_API_KEY=
+HACKABLEAI_TOKEN=change-me-local
+DEBUG=true

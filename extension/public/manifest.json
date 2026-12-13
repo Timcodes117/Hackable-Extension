@@ -38,11 +38,7 @@
     "https://*.googleapis.com/*",
     "https://*.firebaseapp.com/*",
     "https://identitytoolkit.googleapis.com/*",
-    "https://securetoken.googleapis.com/*",
-    "http://127.0.0.1:8000/*",
-    "http://localhost:8000/*",
-    "ws://127.0.0.1:8000/*",
-    "ws://localhost:8000/*"
+    "https://securetoken.googleapis.com/*"
   ],
   "web_accessible_resources": [
     {

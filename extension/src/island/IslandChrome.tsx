@@ -41,6 +41,8 @@ type Props = {
   userName: string | null
   problemLabel: string
   modelName?: string | null
+  /** Server countdown, already formatted ("4:05"). */
+  timeLeft?: string | null
   listening: boolean
   hearing: boolean
   connected: boolean
@@ -81,12 +83,14 @@ function liveCaption(
   busy: boolean,
   hearing: boolean,
   modelName: string | null | undefined,
+  timeLeft?: string | null,
 ): { text: string; status: boolean } {
-  if (!connected && !busy) return { text: 'Disconnected', status: true }
+  if (!connected && !busy) return { text: 'Tap the mic to start', status: true }
   if (!connected || (busy && !modelName)) return { text: 'Starting…', status: true }
   if (hearing) return { text: 'Listening', status: true }
   if (busy) return { text: 'Thinking…', status: true }
-  return { text: prettyModelName(modelName), status: false }
+  const model = prettyModelName(modelName)
+  return { text: timeLeft ? `${model} · ${timeLeft} left` : model, status: false }
 }
 
 function KeyboardIcon() {
@@ -131,6 +135,7 @@ export function IslandChrome({
   userName,
   problemLabel,
   modelName,
+  timeLeft,
   listening,
   hearing,
   connected,
@@ -155,7 +160,7 @@ export function IslandChrome({
   const frameRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const state = orbState(hearing, connected, busy)
-  const caption = liveCaption(connected, busy, hearing, modelName)
+  const caption = liveCaption(connected, busy, hearing, modelName, timeLeft)
 
   useEffect(() => {
     document.documentElement.dataset.dock = dock

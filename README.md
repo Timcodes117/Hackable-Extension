@@ -28,8 +28,13 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```bash
 cd extension
 npm install
-npm run build
+npm run build:local   # talks to the local backend at ws://127.0.0.1:8000
 ```
+
+For a store build against the Cloudflare Worker, copy
+`extension/.env.production.local.example` to `extension/.env.production.local`,
+put the Worker's `wss://` URL in it, and run `npm run build`. The build fails
+without a `wss://` URL, so it can't ship pointing at localhost.
 
 Load `extension/dist` as an unpacked extension in Chrome, open a HackerRank challenge, start the mentor from the side panel.
 

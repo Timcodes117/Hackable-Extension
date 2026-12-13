@@ -1,0 +1,47 @@
+name = "hackable-mentor"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_LIVE_MODEL = "gemini-3.8-live"
+GEMINI_LIVE_API_VERSION = "v1alpha"
+FIREBASE_PROJECT_ID = "hackable-ai"
+# Trial is lifetime minutes per Firebase account, not per install.
+TRIAL_MINUTES = "5"
+# Placeholder until the real cost per voice minute is known.
+PRO_MONTHLY_MINUTES = "300"
+# Longest single session for every plan (BYOK included).
+SESSION_MAX_MINUTES = "20"
+# Comma-separated. Leave empty to allow any chrome-extension:// origin.
+ALLOWED_ORIGINS = ""
+DEBUG = "false"
+
+# Secrets (set with `wrangler secret put <NAME>`):
+#   GEMINI_API_KEY    server key used for trial and Pro sessions
+#   HACKABLEAI_TOKEN  optional shared gateway token (it ships inside the extension, so it is not a real secret)
+
+[[durable_objects.bindings]]
+name = "MENTOR_SESSION"
+class_name = "MentorSession"
+
+[[durable_objects.bindings]]
+name = "USER_SLOT"
+class_name = "UserSlot"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MentorSession", "UserSlot"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hackable"
+# Fill in after `wrangler d1 create hackable`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Optional plan cache. Uncomment after `wrangler kv namespace create PLAN_CACHE`.
+# [[kv_namespaces]]
+# binding = "PLAN_CACHE"
+# id = ""

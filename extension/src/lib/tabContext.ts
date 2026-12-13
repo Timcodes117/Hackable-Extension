@@ -63,6 +63,10 @@ export async function getProblemTabId(opts: ProblemTabOpts = {}): Promise<number
     }
   }
 
+  // Asked for a specific problem and it isn't open: say so rather than send
+  // the mentor's code or a screenshot to some other problem.
+  if (want) return null
+
   const hit = tabs.find((tab) => tab.id != null && !unsupportedReason(tab.url))
   if (hit?.id != null) {
     const key = problemKeyFromTabUrl(hit.url)
