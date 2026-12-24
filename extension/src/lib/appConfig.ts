@@ -6,10 +6,13 @@ export const GATEWAY_TOKEN = 'change-me-local'
  * - `npm run build` needs VITE_WS_URL=wss://… (the Cloudflare Worker), e.g. in
  *   `.env.production.local`. The build fails without it.
  * - `npm run build:local` uses `.env.localdev` (local FastAPI or wrangler dev).
- * Empty in esbuild bundles (no import.meta.env there); only the panel connects.
+ * Empty in esbuild bundles (no import.meta.env there); only the island connects.
  */
 export const WS_URL: string =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL || ''
+
+/** `npm run build:local`; store builds always use wss:// (see vite.config.ts). */
+export const IS_LOCAL_SERVER = WS_URL.startsWith('ws://')
 
 /** "4:05" from seconds. */
 export function formatTimeLeft(seconds: number): string {

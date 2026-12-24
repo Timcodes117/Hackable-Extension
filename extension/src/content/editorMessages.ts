@@ -8,7 +8,7 @@ export type EditorSnapshot = {
   language: string | null
 }
 
-/** Runtime message the content script relays to the side panel. */
+/** Runtime message the content script relays to the island. */
 export type EditorChangedMessage = {
   type: 'EDITOR_CHANGED'
   code: string

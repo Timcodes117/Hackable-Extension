@@ -19,7 +19,7 @@ function checkWsUrl(mode: string, command: string) {
   }
 }
 
-// Side panel React UI only. background.js / content.js are built with esbuild.
+// The extension's HTML pages only. background.js / content.js are built with esbuild.
 export default defineConfig(({ mode, command }) => {
   checkWsUrl(mode, command)
   return {
@@ -27,6 +27,7 @@ export default defineConfig(({ mode, command }) => {
       react(),
       {
         name: 'build-extension-scripts',
+        apply: 'build',
         closeBundle() {
           execSync('npm run build:scripts', { stdio: 'inherit', cwd: __dirname })
         },
@@ -37,7 +38,6 @@ export default defineConfig(({ mode, command }) => {
       emptyOutDir: true,
       rollupOptions: {
         input: {
-          sidepanel: resolve(__dirname, 'sidepanel.html'),
           island: resolve(__dirname, 'island.html'),
           'mic-permission': resolve(__dirname, 'mic-permission.html'),
           setup: resolve(__dirname, 'setup.html'),

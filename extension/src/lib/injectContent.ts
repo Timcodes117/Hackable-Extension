@@ -7,7 +7,7 @@ export async function injectContentScripts(tabId: number): Promise<void> {
   ])
 }
 
-/** Put the Mentor trigger on a problem tab without opening the side panel. */
+/** Put the Mentor trigger on a problem tab. */
 export async function ensureContentScripts(tabId: number, url?: string): Promise<void> {
   if (!url || unsupportedReason(url)) return
   try {

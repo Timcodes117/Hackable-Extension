@@ -1,51 +1,82 @@
 /** Mic capture at 16 kHz PCM + playback of 24 kHz PCM from Gemini Live. */
 
+import micWorkletUrl from './micWorklet?worker&url'
+
 const MIC_SAMPLE_RATE = 16000
-// ~64 ms per chunk at 16 kHz; Live recommends 20–100 ms chunks.
-const MIC_BUFFER_SIZE = 1024
 
-function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
-  const out = new Int16Array(input.length)
-  for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i]!))
-    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff
-  }
-  return out.buffer
-}
-
-export type MicHandle = {
+type MicHandle = {
   stop: () => void
 }
 
-export async function startMic(onPcm: (pcm: ArrayBuffer) => void): Promise<MicHandle> {
+async function openMic(onPcm: (pcm: ArrayBuffer) => void): Promise<MicHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
   })
+  let audioCtx: AudioContext | null = null
+  const stop = () => {
+    stream.getTracks().forEach((t) => t.stop())
+    void audioCtx?.close()
+  }
+  try {
+    // Running the context at 16 kHz makes Chrome resample the mic properly
+    // (with filtering), instead of us dropping samples by hand.
+    audioCtx = new AudioContext({ sampleRate: MIC_SAMPLE_RATE })
+    await audioCtx.audioWorklet.addModule(micWorkletUrl)
+    const capture = new AudioWorkletNode(audioCtx, 'mic-capture', { channelCount: 1, channelCountMode: 'explicit' })
+    capture.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => onPcm(ev.data)
+    audioCtx.createMediaStreamSource(stream).connect(capture)
+    // Its output is silence; Chrome only runs nodes that reach the destination.
+    capture.connect(audioCtx.destination)
+    return {
+      stop: () => {
+        capture.port.onmessage = null
+        capture.disconnect()
+        stop()
+      },
+    }
+  } catch (err) {
+    stop()
+    throw err
+  }
+}
 
-  // Running the context at 16 kHz makes Chrome resample the mic properly
-  // (with filtering), instead of us dropping samples by hand.
-  const audioCtx = new AudioContext({ sampleRate: MIC_SAMPLE_RATE })
-  const source = audioCtx.createMediaStreamSource(stream)
-  const processor = audioCtx.createScriptProcessor(MIC_BUFFER_SIZE, 1, 1)
-  const mute = audioCtx.createGain()
-  mute.gain.value = 0
+/** The one microphone. Overlapping start() calls share a single capture. */
+export class Mic {
+  private handle: MicHandle | null = null
+  private opening: Promise<boolean> | null = null
 
-  processor.onaudioprocess = (ev) => {
-    onPcm(floatTo16BitPCM(ev.inputBuffer.getChannelData(0)))
+  get active(): boolean {
+    return this.handle != null
   }
 
-  source.connect(processor)
-  processor.connect(mute)
-  mute.connect(audioCtx.destination)
+  /** True once capturing; false if stop() was called while Chrome was opening it. */
+  start(onPcm: (pcm: ArrayBuffer) => void): Promise<boolean> {
+    if (this.handle) return Promise.resolve(true)
+    if (this.opening) return this.opening
+    const opening: Promise<boolean> = openMic(onPcm).then(
+      (handle) => {
+        if (this.opening !== opening) {
+          handle.stop()
+          return false
+        }
+        this.opening = null
+        this.handle = handle
+        return true
+      },
+      (err) => {
+        if (this.opening !== opening) return false
+        this.opening = null
+        throw err
+      },
+    )
+    this.opening = opening
+    return opening
+  }
 
-  return {
-    stop: () => {
-      processor.disconnect()
-      source.disconnect()
-      mute.disconnect()
-      stream.getTracks().forEach((t) => t.stop())
-      void audioCtx.close()
-    },
+  stop() {
+    this.opening = null
+    this.handle?.stop()
+    this.handle = null
   }
 }
 

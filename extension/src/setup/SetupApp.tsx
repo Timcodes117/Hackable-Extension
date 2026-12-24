@@ -44,6 +44,8 @@ const STEPS: StepId[] = [
 const QUESTION_STEPS = STEPS.filter((s) => s !== 'welcome')
 const HERO_IMAGE = '/setup-hero.png'
 const GOOGLE_MARK = '/google.png'
+/** Opened by the island after the server refused the saved sign-in. */
+const SIGN_IN_AGAIN = new URLSearchParams(location.search).has('signin')
 
 function Chip({
   label,
@@ -101,6 +103,10 @@ function SetupApp() {
         setSkills(p.skills)
         if (p.micGranted) setMicOk(true)
       }
+      if (SIGN_IN_AGAIN) {
+        setAuthReady(true)
+        return
+      }
       const cachedUid = cached?.uid || p?.googleUid || ''
       if (cachedUid) {
         setGoogleUid(cachedUid)
@@ -130,6 +136,11 @@ function SetupApp() {
             googleEmail: live.email || p?.googleEmail,
           })
         }
+      } else {
+        // The remembered account has no working sign-in behind it any more.
+        setGoogleUid('')
+        setGoogleEmail('')
+        setStep('welcome')
       }
       setAuthReady(true)
     })()
@@ -199,7 +210,8 @@ function SetupApp() {
     }
   }
 
-  async function rememberOnProfile(session: GoogleSession) {
+  /** Returns whether setup was already finished. */
+  async function rememberOnProfile(session: GoogleSession): Promise<boolean> {
     const p = await loadProfile()
     setGoogleUid(session.uid)
     if (session.email) setGoogleEmail(session.email)
@@ -215,6 +227,7 @@ function SetupApp() {
       googleUid: session.uid,
       googleEmail: session.email || p?.googleEmail,
     })
+    return p?.setupComplete ?? false
   }
 
   async function startWithGoogle() {
@@ -225,8 +238,13 @@ function SetupApp() {
     setGoogleError(null)
     setSaving(true)
     try {
-      const session = await signInWithGoogle()
-      await rememberOnProfile(session)
+      const session = await signInWithGoogle({ fresh: SIGN_IN_AGAIN })
+      const alreadySetUp = await rememberOnProfile(session)
+      if (SIGN_IN_AGAIN && alreadySetUp) {
+        // Back to the problem they came from.
+        window.close()
+        return
+      }
       setStep('name')
     } catch (err) {
       setGoogleError(err instanceof Error ? err.message : String(err))

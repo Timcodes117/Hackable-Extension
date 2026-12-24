@@ -31,7 +31,7 @@ export type ProblemTabOpts = {
 /**
  * Mentored tab for reads / edits / shots.
  * Focused problem tab wins (same session can live in more than one tab).
- * If the side panel stole focus, fall back to the tab bound to this problem.
+ * If another page has focus, fall back to the tab bound to this problem.
  */
 export async function getProblemTabId(opts: ProblemTabOpts = {}): Promise<number | null> {
   const followActive = opts.followActive !== false

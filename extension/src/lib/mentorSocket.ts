@@ -51,6 +51,7 @@ export type ClientMsg =
       text?: string
     }
   | { type: 'audio.end' }
+  | { type: 'ping' }
   | { type: 'editor.result'; data: EditResult & { call_id: string } }
 
 export type ServerMsg = {
@@ -80,7 +81,7 @@ export const CLOSE_REPLACED = 4000
 
 const LIMIT_REASONS = new Set(['trial_used', 'pro_minutes_used', 'session_max'])
 
-/** Server-side countdown. The server owns the clock; the panel only shows it. */
+/** Server-side countdown. The server owns the clock; the island only shows it. */
 export type SessionTimer = {
   plan: 'trial' | 'pro' | 'byok'
   remaining_s: number
@@ -112,8 +113,15 @@ export type MentorSocketHandlers = {
   onClose?: (code: number, reason: string) => void
 }
 
+// While the mic is muted nothing else is sent, and idle sockets get dropped.
+const PING_INTERVAL_MS = 30_000
+
 export class MentorSocket {
   private ws: WebSocket | null = null
+  private pingTimer: number | null = null
+  /** True until session.start is sent: the server rejects context before it. */
+  private holding = true
+  private heldContext: Extract<ClientMsg, { type: 'context.update' }> | null = null
   private readonly url: string
   private readonly handlers: MentorSocketHandlers
 
@@ -134,12 +142,17 @@ export class MentorSocket {
       ws.binaryType = 'arraybuffer'
       this.ws = ws
 
-      ws.onopen = () => resolve()
+      ws.onopen = () => {
+        this.stopPing()
+        this.pingTimer = window.setInterval(() => this.send({ type: 'ping' }), PING_INTERVAL_MS)
+        resolve()
+      }
       ws.onerror = () => reject(new Error('WebSocket connection failed'))
       ws.onclose = (ev) => {
         // close() clears this.ws first, so only unexpected drops reach onClose.
         if (this.ws !== ws) return
         this.ws = null
+        this.stopPing()
         this.handlers.onClose?.(ev.code, ev.reason)
       }
       ws.onmessage = (ev) => {
@@ -198,8 +211,28 @@ export class MentorSocket {
   /** Returns false instead of throwing when the socket is not open. */
   send(msg: ClientMsg): boolean {
     if (!this.connected) return false
+    if (msg.type === 'context.update' && this.holding) {
+      this.heldContext = msg
+      return true
+    }
     this.ws!.send(JSON.stringify(msg))
+    if (msg.type === 'session.start') {
+      const held = this.heldContext
+      this.holding = false
+      this.heldContext = null
+      if (held) this.ws!.send(JSON.stringify(held))
+    }
     return true
+  }
+
+  /** Keep context updates (only the newest) until the next session.start goes out. */
+  holdContext() {
+    this.holding = true
+  }
+
+  private stopPing() {
+    if (this.pingTimer != null) window.clearInterval(this.pingTimer)
+    this.pingTimer = null
   }
 
   sendAudio(pcm: ArrayBuffer): void {
@@ -209,6 +242,7 @@ export class MentorSocket {
   close() {
     const ws = this.ws
     this.ws = null
+    this.stopPing()
     ws?.close()
   }
 }
