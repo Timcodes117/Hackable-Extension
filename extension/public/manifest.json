@@ -16,14 +16,11 @@
       "32": "hackable-icon.svg"
     }
   },
-  "side_panel": {
-    "default_path": "sidepanel.html"
-  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["sidePanel", "activeTab", "storage", "scripting", "identity"],
+  "permissions": ["activeTab", "storage", "scripting", "identity"],
   "oauth2": {
     "client_id": "84714981930-oqo15f15j86tif8k2i0deqmgi6028n3f.apps.googleusercontent.com",
     "scopes": ["openid", "email", "profile"]

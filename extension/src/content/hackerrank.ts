@@ -12,7 +12,7 @@ const RUN_WATCH_DEBOUNCE_MS = 700
 // Busy pages mutate constantly; don't let the debounce postpone a read forever.
 const RUN_WATCH_MAX_WAIT_MS = 2500
 
-// The panel may re-inject this script after an extension reload; set up once.
+// The extension may re-inject this script after an extension reload; set up once.
 const state = window as unknown as { __cmContentReady?: boolean }
 
 if (!state.__cmContentReady) {
@@ -35,7 +35,7 @@ if (!state.__cmContentReady) {
     return false
   })
 
-  // Relay editor snapshots from the MAIN-world watcher to the side panel.
+  // Relay editor snapshots from the MAIN-world watcher to the island.
   window.addEventListener('message', (event: MessageEvent<EditorSnapshot>) => {
     const data = event.data
     if (event.source !== window || data?.source !== EDITOR_MESSAGE_SOURCE) return

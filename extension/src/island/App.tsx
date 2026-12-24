@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ProblemContext } from '../adapters/types'
 import type { EditorChangedMessage } from '../content/editorMessages'
-import { PcmPlayer, startMic, type MicHandle } from '../lib/audio'
+import { Mic, PcmPlayer } from '../lib/audio'
 import { platformFromUrl, problemIdFromUrl } from '../adapters/problemUrl'
 import {
   clearChat,
@@ -32,7 +32,7 @@ import {
   SESSION_YIELD,
   type SessionYieldMessage,
 } from '../lib/sessionTab'
-import { getMentorAuth } from '../lib/googleAuth'
+import { SignInRequiredError, getMentorAuth } from '../lib/googleAuth'
 import {
   CLOSE_AUTH,
   CLOSE_LIMIT,
@@ -49,7 +49,7 @@ import {
   readEditorMainWorld,
 } from '../lib/tabContext'
 import { learnerFromProfile, loadProfile, type LearnerProfile } from '../lib/userProfile'
-import { IslandChrome } from '../island/IslandChrome'
+import { IslandChrome } from './IslandChrome'
 
 type ChatItem = {
   id: string
@@ -92,7 +92,7 @@ const TAB_RELOAD_DEBOUNCE_MS = 400
 
 /**
  * Context flow:
- * - the problem is read when the panel opens and whenever the active tab
+ * - the problem is read when the island opens and whenever the active tab
  *   switches or navigates; a different problem swaps in its own saved chat and
  *   restarts the backend mentor (see switchProblem);
  * - the same problem in another tab keeps this chat and Live session; the
@@ -103,11 +103,14 @@ const TAB_RELOAD_DEBOUNCE_MS = 400
  * - the content script reports new Run Code / Submit results, which triggers a
  *   full re-read. Audio chunks never carry context.
  */
-function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
+function App() {
   const [status, setStatus] = useState('Idle')
   const [connected, setConnected] = useState(false)
   const [context, setContext] = useState<ProblemContext | null>(null)
   const [messages, setMessages] = useState<ChatItem[]>([])
+  /** Something the student must see now; shown in place of the mentor's last line. */
+  const [notice, setNotice] = useState<string | null>(null)
+  const [micBlocked, setMicBlocked] = useState(false)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
@@ -125,9 +128,8 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
 
   const socketRef = useRef<MentorSocket | null>(null)
   const contextRef = useRef<ProblemContext | null>(null)
-  const micRef = useRef<MicHandle | null>(null)
+  const micRef = useRef(new Mic())
   const playerRef = useRef(new PcmPlayer(24000))
-  const listRef = useRef<HTMLDivElement>(null)
   const autoListenRef = useRef(true)
   const mentorStreamingRef = useRef(false)
   const streamIdleTimerRef = useRef<number | null>(null)
@@ -141,6 +143,10 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   const monacoLangRef = useRef<string | null>(null)
   const learnerRef = useRef<LearnerProfile | null>(null)
   const startingRef = useRef(false)
+  // Counts session.start attempts, so a slow one never lands after a newer one.
+  const startSeqRef = useRef(0)
+  /** Sign-in failed: the next Start opens the sign-in page instead. */
+  const needsSignInRef = useRef(false)
   // Auto-reconnect after a network drop (not after the server ends the session).
   const reconnectRef = useRef<{ attempts: number; timer: number | null }>({ attempts: 0, timer: null })
   const startSessionRef = useRef<(() => Promise<void>) | null>(null)
@@ -187,10 +193,21 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     [endMentorStream],
   )
 
+  /** System line in the chat that the island also shows right away. */
+  const notify = useCallback(
+    (text: string) => {
+      push('system', text)
+      setNotice(text)
+      setStatus(text)
+    },
+    [push],
+  )
+
   /** Typewriter into the open mentor bubble; idle/end opens a new one next time. */
   const appendMentor = useCallback(
     (text: string) => {
       if (!text) return
+      setNotice(null)
       setMessages((prev) => {
         const last = prev[prev.length - 1]
         if (last?.role === 'mentor' && mentorStreamingRef.current) {
@@ -240,12 +257,35 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     })
   }, [publishContext])
 
+  /** A start that failed on our side: say why and leave Start usable. */
+  const failSession = useCallback(
+    (err: unknown) => {
+      startingRef.current = false
+      void releaseLiveSession(ownerIdRef.current)
+      micRef.current.stop()
+      playerRef.current.stop()
+      socketRef.current?.close()
+      socketRef.current = null
+      setConnected(false)
+      setListening(false)
+      clearHearing()
+      setTimeLeft(null)
+      setBusy(false)
+      if (err instanceof SignInRequiredError) needsSignInRef.current = true
+      notify(err instanceof Error ? err.message : String(err))
+    },
+    [clearHearing, notify],
+  )
+
   /** (Re)start the backend mentor for the current problem, optionally with its past chat. */
   const startMentorFor = useCallback((ctx: ProblemContext, prior: ChatItem[], handoff?: SessionHandoff) => {
     const socket = socketRef.current
     if (!socket?.connected) return
     playerRef.current.flush()
-    void (async () => {
+    // Editor changes made from here on belong to the new start, not the old mentor.
+    socket.holdContext()
+    const seq = ++startSeqRef.current
+    const start = async () => {
       const [auth, apiKey] = await Promise.all([getMentorAuth(), loadSessionGeminiKey()])
       let card = buildSessionCard(ctx, prior)
       const key = problemKeyFromContext(ctx)
@@ -254,6 +294,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         if (stored) card = stored
       }
       card = cardForMentor(card, ctx.current_code)
+      if (seq !== startSeqRef.current) return
       socket.send({
         type: 'session.start',
         context: ctx,
@@ -266,8 +307,11 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         id_token: auth.idToken,
         google_access_token: auth.googleAccessToken,
       })
-    })()
-  }, [])
+    }
+    start().catch((err) => {
+      if (seq === startSeqRef.current && socketRef.current === socket) failSession(err)
+    })
+  }, [failSession])
 
   /**
    * A different problem gets its own chat and a fresh mentor session, so the
@@ -360,7 +404,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     autoListenRef.current = autoListen
   }, [autoListen])
 
-  // Read the problem as soon as the panel opens, and again whenever the active
+  // Read the problem as soon as the island opens, and again whenever the active
   // tab changes or navigates (these sites are SPAs, so the URL changes in place).
   useEffect(() => {
     void loadProblem()
@@ -439,30 +483,18 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   }, [messages])
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [messages])
-
-  useEffect(() => {
     const player = playerRef.current
+    const mic = micRef.current
     const ownerId = ownerIdRef.current
     return () => {
       void releaseLiveSession(ownerId)
       clearStreamIdleTimer()
       if (hearingTimerRef.current != null) window.clearTimeout(hearingTimerRef.current)
-      micRef.current?.stop()
+      mic.stop()
       player.stop()
       socketRef.current?.close()
     }
   }, [clearStreamIdleTimer])
-
-  const contextSummary = useMemo(() => {
-    if (!context) return 'No problem loaded'
-    const bits = [context.title, context.difficulty, context.language].filter(Boolean)
-    const codeLen = (context.current_code || '').trim().length
-    bits.push(codeLen > 0 ? `code ${codeLen} chars` : 'no editor code')
-    if ((context.run_output || '').trim()) bits.push('run output seen')
-    return bits.join(' · ')
-  }, [context])
 
   function sendEditResult(callId: string, result: EditResult) {
     socketRef.current?.send({ type: 'editor.result', data: { call_id: callId, ...result } })
@@ -594,41 +626,38 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   }
 
   async function beginListening(): Promise<boolean> {
-    if (micRef.current) {
-      setListening(true)
-      return true
-    }
     if (!socketRef.current?.connected) {
-      push('system', 'Start a mentor session first')
+      notify('Start a mentor session first')
       return false
     }
+    playerRef.current.resume()
     try {
-      playerRef.current.resume()
-      micRef.current = await startMic((pcm) => {
+      const open = await micRef.current.start((pcm) => {
         // Speakers → mic is treated as barge-in and flushes the rest of the line.
         if (playerRef.current.playing) return
         socketRef.current?.sendAudio(pcm)
       })
+      // Muted or stopped while Chrome was still opening the mic.
+      if (!open) return false
+      setMicBlocked(false)
       setListening(true)
       setStatus('Auto listen on — just speak')
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const denied = /permission|notallowed|dismissed/i.test(msg)
-      push(
-        'system',
+      setMicBlocked(denied)
+      notify(
         denied
-          ? 'Mic blocked. Click “Grant mic”, Allow on that tab, then turn Auto listen on.'
+          ? 'Mic blocked. Open the menu, choose “Allow microphone”, then tap the mic again.'
           : `Mic error: ${msg}`,
       )
-      setStatus('Mic failed')
       return false
     }
   }
 
   function stopListening() {
-    micRef.current?.stop()
-    micRef.current = null
+    micRef.current.stop()
     socketRef.current?.send({ type: 'audio.end' })
     setListening(false)
     clearHearing()
@@ -645,29 +674,28 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     await beginListening()
   }
 
-  async function refreshContext() {
-    setBusy(true)
-    await loadProblem()
-    setBusy(false)
-  }
-
   async function startSession() {
     if (socketRef.current?.connected || startingRef.current) return
     if (!WS_URL) {
-      const msg = 'This build has no mentor server URL (VITE_WS_URL). Rebuild the extension.'
-      setStatus(msg)
-      push('system', msg)
+      notify('This build has no mentor server URL (VITE_WS_URL). Rebuild the extension.')
       return
     }
     if (reconnectRef.current.timer != null) window.clearTimeout(reconnectRef.current.timer)
     reconnectRef.current.timer = null
+    if (needsSignInRef.current) {
+      needsSignInRef.current = false
+      void chrome.tabs.create({ url: chrome.runtime.getURL('setup.html?signin=1') })
+      return
+    }
     startingRef.current = true
+    setNotice(null)
     setBusy(true)
     try {
       setShotPolicyTo(allowShotsOnStart ? 'session' : 'ask')
       setPendingShot(null)
       setStatus('Waiting for problem to load…')
-      void getMentorAuth()
+      // Warm up; startMentorFor reports any failure.
+      void getMentorAuth().catch(() => undefined)
       void loadSessionGeminiKey()
       const ctx = contextRef.current ?? (await syncContext({ waitForContent: true }))
 
@@ -675,6 +703,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         onReady: (msg) => {
           reconnectRef.current.attempts = 0
           setBusy(false)
+          setNotice(null)
           setModelName(msg.data?.stub ? 'Mentor' : String(msg.data?.model || 'gemini'))
           setStatus(
             msg.data?.stub
@@ -689,8 +718,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         onTimer: (t) => setTimeLeft(formatTimeLeft(t.remaining_s)),
         onLimit: (limit) => {
           setTimeLeft(null)
-          push('system', limit.text)
-          setStatus(limit.text)
+          notify(limit.text)
         },
         onMentorText: (text) => appendMentor(text),
         onTranscript: (text) => {
@@ -708,14 +736,13 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
         },
         onAudioEnd: () => {
           endMentorStream()
-          if (micRef.current) setStatus('Auto listen on — just speak')
+          if (micRef.current.active) setStatus('Auto listen on — just speak')
         },
         onEditorEdit: (edit) => void onEditorEdit(edit),
         onError: (error) => {
           endMentorStream()
           clearHearing()
-          push('system', error)
-          setStatus(error)
+          notify(error)
           setBusy(false)
         },
         onClose: (code) => {
@@ -729,11 +756,10 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
           setListening(false)
           setBusy(false)
           setTimeLeft(null)
-          micRef.current?.stop()
-          micRef.current = null
+          micRef.current.stop()
           if (code === CLOSE_AUTH) {
-            // The server already explained why in a session.error.
-            setStatus('Sign-in needed — open setup and sign in again')
+            needsSignInRef.current = true
+            notify(new SignInRequiredError().message)
             return
           }
           if (code === CLOSE_LIMIT) {
@@ -741,8 +767,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
             return
           }
           if (code === CLOSE_REPLACED) {
-            setStatus('Session moved to another tab')
-            push('system', 'Session moved to another tab')
+            notify('Session moved to another tab')
             return
           }
           if (code === 1000) {
@@ -753,7 +778,9 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
           if (retry.attempts < MAX_RECONNECTS) {
             retry.attempts += 1
             const delay = 1000 * 2 ** (retry.attempts - 1)
-            setStatus(`Connection lost — reconnecting (${retry.attempts}/${MAX_RECONNECTS})…`)
+            const text = `Connection lost — reconnecting (${retry.attempts}/${MAX_RECONNECTS})…`
+            setStatus(text)
+            setNotice(text)
             retry.timer = window.setTimeout(() => {
               retry.timer = null
               void startSessionRef.current?.()
@@ -761,8 +788,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
             return
           }
           retry.attempts = 0
-          setStatus('Disconnected — press Start to try again')
-          push('system', 'Lost the connection to the mentor. Press Start to try again.')
+          notify('Lost the connection to the mentor. Tap the mic to try again.')
         },
       })
       socketRef.current = socket
@@ -795,15 +821,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
       startingRef.current = false
       setStatus('Waiting for mentor…')
     } catch (err) {
-      startingRef.current = false
-      const msg = err instanceof Error ? err.message : String(err)
-      socketRef.current?.close()
-      socketRef.current = null
-      setConnected(false)
-      clearHearing()
-      setStatus(msg)
-      push('system', msg)
-      setBusy(false)
+      failSession(err)
     }
   }
 
@@ -821,8 +839,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     }
     setAutoListen(false)
     endMentorStream()
-    micRef.current?.stop()
-    micRef.current = null
+    micRef.current.stop()
     setListening(false)
     clearHearing()
     playerRef.current.stop()
@@ -834,6 +851,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     setTimeLeft(null)
     setPendingShot(null)
     setShotPolicyTo('ask')
+    setNotice(null)
     setStatus('Stopped')
   }, [clearHearing, endMentorStream])
 
@@ -842,12 +860,11 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     const onYield = (msg: SessionYieldMessage) => {
       if (msg?.type !== SESSION_YIELD || msg.ownerId !== ownerId) return
       stopSession()
-      setStatus('Session moved to another tab')
-      push('system', 'Session moved to another tab')
+      notify('Session moved to another tab')
     }
     chrome.runtime.onMessage.addListener(onYield)
     return () => chrome.runtime.onMessage.removeListener(onYield)
-  }, [push, stopSession])
+  }, [notify, stopSession])
 
   /** Forget this problem's chat; a running mentor restarts without memory. */
   async function newChat() {
@@ -859,6 +876,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     endMentorStream()
     chatHydratedRef.current = true
     setMessages([])
+    setNotice(null)
     setPendingCode(null)
     setPendingShot(null)
     const ctx = contextRef.current
@@ -898,7 +916,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
 
   async function sendScreenshot() {
     if (!socketRef.current?.connected) {
-      push('system', 'Start a mentor session first')
+      notify('Start a mentor session first')
       return
     }
     const note = draft.trim()
@@ -908,8 +926,7 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
     if (result.ok) {
       setStatus('Shared tab — mentor looking…')
     } else {
-      push('system', result.error || 'Share tab failed')
-      setStatus('Share tab failed')
+      notify(result.error || 'Share tab failed')
     }
     setBusy(false)
   }
@@ -921,269 +938,79 @@ function App({ shell = 'panel' }: { shell?: 'panel' | 'island' }) {
   const platformName =
     context?.platform === 'leetcode' ? 'LeetCode' : context?.platform === 'hackerrank' ? 'HackerRank' : 'Problem'
   const problemLabel = context
-    ? [platformName, context.title].filter(Boolean).join(shell === 'island' ? ' – ' : ' · ')
+    ? [platformName, context.title].filter(Boolean).join(' – ')
     : status
-  const latestText = [...messages]
+  const latestText = notice
+    ?? [...messages]
     .reverse()
     .find((m) => m.role === 'mentor' && m.text.trim())?.text
     ?? messages[messages.length - 1]?.text
     ?? ''
 
-  const panelBody = (
-    <>
-      <section className="context">
-        <div>
-          <p className="label">Problem</p>
-          <p className="value">{contextSummary}</p>
-          {context?.run_output?.trim() ? (
-            <p className="snippet">{context.run_output.trim().slice(0, 220)}</p>
-          ) : context?.description_text ? (
-            <p className="snippet">{context.description_text.slice(0, 180)}…</p>
-          ) : null}
-        </div>
-        <button type="button" disabled={busy} onClick={() => void refreshContext()}>
-          Refresh
-        </button>
-      </section>
-
-      <div className="actions">
-        {connected ? (
-          <>
-            <button
-              type="button"
-              className={listening ? 'mic on' : 'mic'}
-              onClick={() => void toggleAutoListen()}
-              title="Keep the mic open; Gemini detects when you start/stop speaking"
-            >
-              {listening ? 'Mute' : 'Auto listen'}
-            </button>
-            <button type="button" onClick={openMicPermissionPage}>
-              Grant mic
-            </button>
-            <button
-              type="button"
-              onClick={() => void sendScreenshot()}
-              disabled={busy}
-              title="Share a picture of the problem tab now"
-            >
-              Share tab
-            </button>
-            {looksSolved(context?.run_output) && context?.next_url ? (
-              <button
-                type="button"
-                onClick={() => void goNextProblem()}
-                title={context.next_url}
-              >
-                Next{context.next_title ? `: ${context.next_title}` : ' problem'}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => setShotPolicyTo(shotPolicy === 'session' ? 'ask' : 'session')}
-              title={
-                shotPolicy === 'session'
-                  ? 'Mentor may capture this tab without asking again this session'
-                  : 'Mentor must ask each time it wants to see this tab'
-              }
-            >
-              {shotPolicy === 'session' ? 'Tab: allowed' : 'Tab: ask'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void clearMentorNotes()}
-              title="Remove every comment the mentor added to your code"
-            >
-              Clear notes
-            </button>
-            <button type="button" onClick={stopSession}>
-              Stop
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="primary" disabled={busy} onClick={() => void startSession()}>
-              Start mentor
-            </button>
-            <label className="consent" title="If off, the mentor must ask each time it wants to see this tab">
-              <input
-                type="checkbox"
-                checked={allowShotsOnStart}
-                onChange={(e) => setAllowShotsOnStart(e.target.checked)}
-              />
-              Allow sharing this tab
-            </label>
-          </>
-        )}
-        {messages.length ? (
-          <button
-            type="button"
-            onClick={() => void newChat()}
-            title="Forget this problem's chat and start the mentor fresh"
-          >
-            New chat
-          </button>
-        ) : null}
-      </div>
-
-      <div className="messages" ref={listRef}>
-        {messages.length === 0 ? (
-          <p className="empty">
-            Open a HackerRank or LeetCode problem, start the mentor, then type or use Auto listen. The
-            mentor sees your code as you type and your run results as they appear. Sharing the tab
-            needs your OK — at start, each time the mentor asks, or via Share tab.
-            {userName ? null : (
-              <>
-                {' '}
-                <button
-                  type="button"
-                  className="linkish"
-                  onClick={() => void chrome.tabs.create({ url: chrome.runtime.getURL('setup.html') })}
-                >
-                  Run setup
-                </button>
-              </>
-            )}
-          </p>
-        ) : (
-          messages.map((m) => (
-            <article key={m.id} className={`msg ${m.role}`}>
-              <span className="who">{m.role === 'mentor' ? 'Mentor' : m.role === 'you' ? 'You' : 'System'}</span>
-              {m.image ? <img className="shot" src={m.image} alt="" /> : null}
-              <p>{m.text}</p>
-            </article>
-          ))
-        )}
-      </div>
-
-      {pendingShot ? (
-        <section className="pending-code" aria-live="polite">
-          <p className="label">Mentor wants to see this tab</p>
-          <p className="value">{pendingShot.reason}</p>
-          <div className="pending-actions">
-            <button type="button" className="primary" onClick={() => void resolvePendingShot('once')}>
-              Allow once
-            </button>
-            <button type="button" onClick={() => void resolvePendingShot('session')}>
-              Allow this session
-            </button>
-            <button type="button" onClick={() => void resolvePendingShot('decline')}>
-              Decline
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      {pendingCode ? (
-        <section className="pending-code" aria-live="polite">
-          <p className="label">Mentor wants to write code</p>
-          <p className="value">{pendingCode.summary}</p>
-          <pre>{pendingCode.code}</pre>
-          <div className="pending-actions">
-            <button type="button" className="primary" onClick={() => void resolvePendingCode(true)}>
-              Apply
-            </button>
-            <button type="button" onClick={() => void resolvePendingCode(false)}>
-              Decline
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      <form className="composer" onSubmit={onSubmit}>
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={connected ? 'Ask for the next step…' : 'Start a session first'}
-          disabled={!connected || busy}
-        />
-        <button type="submit" disabled={!connected || busy || !draft.trim()}>
-          Send
-        </button>
-      </form>
-    </>
-  )
-
-  if (shell === 'island') {
-    return (
-      <IslandChrome
-        userName={userName}
-        problemLabel={problemLabel}
-        modelName={modelName}
-        timeLeft={timeLeft}
-        listening={listening}
-        hearing={hearing}
-        connected={connected}
-        busy={busy}
-        latestText={latestText}
-        draft={draft}
-        onDraft={setDraft}
-        onSubmit={(e) => void onSubmit(e)}
-        onToggleListen={() => void toggleAutoListen()}
-        onStart={() => void startSession()}
-        onStop={stopSession}
-        onShareTab={() => void sendScreenshot()}
-        nextLabel={
-          looksSolved(context?.run_output) && context?.next_url
-            ? context.next_title || 'problem'
-            : null
-        }
-        onNextProblem={() => void goNextProblem()}
-        allowShotsOnStart={allowShotsOnStart}
-        onAllowShotsOnStart={setAllowShotsOnStart}
-        banner={
-          pendingShot ? (
-            <section className="island-banner" aria-live="polite">
-              <p className="label">Mentor wants to see this tab</p>
-              <p>{pendingShot.reason}</p>
-              <div className="island-banner-actions">
-                <button type="button" className="primary" onClick={() => void resolvePendingShot('once')}>
-                  Allow once
-                </button>
-                <button type="button" onClick={() => void resolvePendingShot('session')}>
-                  Allow this session
-                </button>
-                <button type="button" onClick={() => void resolvePendingShot('decline')}>
-                  Decline
-                </button>
-              </div>
-            </section>
-          ) : pendingCode ? (
-            <section className="island-banner" aria-live="polite">
-              <p className="label">Mentor wants to write code</p>
-              <p>{pendingCode.summary}</p>
-              <pre>{pendingCode.code}</pre>
-              <div className="island-banner-actions">
-                <button type="button" className="primary" onClick={() => void resolvePendingCode(true)}>
-                  Apply
-                </button>
-                <button type="button" onClick={() => void resolvePendingCode(false)}>
-                  Decline
-                </button>
-              </div>
-            </section>
-          ) : null
-        }
-      />
-    )
-  }
-
   return (
-    <div className="shell">
-      <header className="header">
-        <div className="brand-lockup">
-          <div>
-            <img className="brand-wordmark" src="/hackable-text-logo-black.svg" alt="hackable" />
-            <p className="tagline">
-              {userName ? `Hi ${userName} · tryhackable` : 'tryhackable · HackerRank & LeetCode'}
-            </p>
-          </div>
-        </div>
-        <p className={`pill ${connected ? 'on' : ''} ${listening ? 'live' : ''}`}>
-          {timeLeft ? `${status} · ${timeLeft} left` : status}
-        </p>
-      </header>
-      {panelBody}
-    </div>
+    <IslandChrome
+      userName={userName}
+      problemLabel={problemLabel}
+      modelName={modelName}
+      timeLeft={timeLeft}
+      listening={listening}
+      hearing={hearing}
+      connected={connected}
+      busy={busy}
+      latestText={latestText}
+      draft={draft}
+      onDraft={setDraft}
+      onSubmit={(e) => void onSubmit(e)}
+      onToggleListen={() => void toggleAutoListen()}
+      onStart={() => void startSession()}
+      onStop={stopSession}
+      onShareTab={() => void sendScreenshot()}
+      nextLabel={
+        looksSolved(context?.run_output) && context?.next_url
+          ? context.next_title || 'problem'
+          : null
+      }
+      onNextProblem={() => void goNextProblem()}
+      onNewChat={messages.length ? () => void newChat() : undefined}
+      onClearNotes={() => void clearMentorNotes()}
+      onAllowMic={micBlocked ? openMicPermissionPage : undefined}
+      onAskBeforeSharing={connected && shotPolicy === 'session' ? () => setShotPolicyTo('ask') : undefined}
+      allowShotsOnStart={allowShotsOnStart}
+      onAllowShotsOnStart={setAllowShotsOnStart}
+      banner={
+        pendingShot ? (
+          <section className="island-banner" aria-live="polite">
+            <p className="label">Mentor wants to see this tab</p>
+            <p>{pendingShot.reason}</p>
+            <div className="island-banner-actions">
+              <button type="button" className="primary" onClick={() => void resolvePendingShot('once')}>
+                Allow once
+              </button>
+              <button type="button" onClick={() => void resolvePendingShot('session')}>
+                Allow this session
+              </button>
+              <button type="button" onClick={() => void resolvePendingShot('decline')}>
+                Decline
+              </button>
+            </div>
+          </section>
+        ) : pendingCode ? (
+          <section className="island-banner" aria-live="polite">
+            <p className="label">Mentor wants to write code</p>
+            <p>{pendingCode.summary}</p>
+            <pre>{pendingCode.code}</pre>
+            <div className="island-banner-actions">
+              <button type="button" className="primary" onClick={() => void resolvePendingCode(true)}>
+                Apply
+              </button>
+              <button type="button" onClick={() => void resolvePendingCode(false)}>
+                Decline
+              </button>
+            </div>
+          </section>
+        ) : null
+      }
+    />
   )
 }
 

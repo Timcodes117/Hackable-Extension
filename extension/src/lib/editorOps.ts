@@ -195,7 +195,7 @@ export async function applyEditorEdit(
   language: string | null | undefined,
 ): Promise<EditResult> {
   if (edit.action === 'request_screenshot') {
-    return { ok: false, error: 'Screenshots are handled in the panel.' }
+    return { ok: false, error: 'Screenshots are handled in the island.' }
   }
 
   if (edit.action === 'clear_mentor_comments') {

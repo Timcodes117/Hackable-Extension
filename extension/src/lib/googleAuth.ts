@@ -5,11 +5,13 @@ import {
   signOut,
   type User,
 } from 'firebase/auth/web-extension'
-import { isFirebaseConfigured, isGoogleOauthConfigured } from './appConfig'
+import { IS_LOCAL_SERVER, isFirebaseConfigured, isGoogleOauthConfigured } from './appConfig'
 import { getFirebaseAuth } from './firebaseApp'
 
 const AUTH_CACHE = 'googleAuth'
-const FIREBASE_WAIT_MS = 400
+// Only a cap: this settles as soon as Firebase has read its saved user.
+const FIREBASE_WAIT_MS = 3000
+const OFFLINE_MESSAGE = 'Could not reach Google to check your sign-in. Check your connection and try again.'
 
 export type GoogleSession = {
   uid: string
@@ -121,18 +123,30 @@ async function silentAccessToken(): Promise<string> {
   }
 }
 
+function isNetworkError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && 'code' in err && err.code === 'auth/network-request-failed')
+}
+
+async function firebaseUserFromGoogleToken(accessToken: string): Promise<User> {
+  try {
+    const cred = GoogleAuthProvider.credential(null, accessToken)
+    return (await signInWithCredential(getFirebaseAuth(), cred)).user
+  } catch (err) {
+    console.warn('[hackableai] Firebase Auth rejected the Chrome Google token', err)
+    if (isNetworkError(err)) throw new Error(OFFLINE_MESSAGE)
+    // Chrome keeps handing out a dead token until it is removed from its cache.
+    await chrome.identity.removeCachedAuthToken({ token: accessToken }).catch(() => undefined)
+    throw new Error('Google sign-in could not be confirmed. Try again.')
+  }
+}
+
+/**
+ * Minutes are counted per Firebase account, so when Firebase is configured a
+ * Google id must never stand in for the uid.
+ */
 async function sessionFromGoogleToken(accessToken: string): Promise<GoogleSession> {
   if (isFirebaseConfigured()) {
-    const existing = getFirebaseAuth().currentUser
-    if (existing) return sessionFromFirebase(existing, accessToken)
-    try {
-      const cred = GoogleAuthProvider.credential(null, accessToken)
-      const result = await signInWithCredential(getFirebaseAuth(), cred)
-      return sessionFromFirebase(result.user, accessToken)
-    } catch (err) {
-      const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : ''
-      console.warn('[hackableai] Firebase Auth rejected the Chrome Google token', code || err)
-    }
+    return sessionFromFirebase(await firebaseUserFromGoogleToken(accessToken), accessToken)
   }
   if (memory?.uid) return { ...memory, accessToken }
   const profile = await googleUserInfo(accessToken)
@@ -143,15 +157,16 @@ async function peekSignedInGoogleNow(): Promise<GoogleSession | null> {
   const cached = await readCachedGoogle()
 
   if (isFirebaseConfigured()) {
-    try {
-      const user = await currentFirebaseUser()
-      if (user) {
+    const user = await currentFirebaseUser().catch(() => null)
+    if (user) {
+      try {
         const session = await sessionFromFirebase(user)
         await rememberSession(session)
         return session
+      } catch (err) {
+        // Offline is still signed in; a revoked or disabled account is not.
+        if (isNetworkError(err)) return { uid: user.uid, email: user.email || '', name: user.displayName || '' }
       }
-    } catch {
-      /* no persisted Firebase user yet */
     }
   }
 
@@ -162,11 +177,12 @@ async function peekSignedInGoogleNow(): Promise<GoogleSession | null> {
       await rememberSession(session)
       return session
     } catch {
-      /* token cached but profile read failed */
+      /* token cached but sign-in or profile read failed */
     }
   }
 
-  return cached
+  // A remembered name without a token can't start a session.
+  return isFirebaseConfigured() && isGoogleOauthConfigured() ? null : cached
 }
 
 /** Cached Chrome / Firebase session without opening a popup. */
@@ -178,10 +194,19 @@ export function peekSignedInGoogle(): Promise<GoogleSession | null> {
   return peekInflight
 }
 
-/** Interactive Google sign-in for setup. Reuses a live session — never prompts twice. */
-export async function signInWithGoogle(): Promise<GoogleSession> {
-  const existing = await peekSignedInGoogle()
-  if (existing?.uid) return existing
+/**
+ * Interactive Google sign-in for setup. Reuses a live session unless `fresh`,
+ * which is for when the server has just refused that session.
+ */
+export async function signInWithGoogle({ fresh = false } = {}): Promise<GoogleSession> {
+  if (fresh) {
+    // Drop the refused tokens; signing in below replaces the Firebase user.
+    await clearCachedSession()
+    await chrome.identity.clearAllCachedAuthTokens()
+  } else {
+    const existing = await peekSignedInGoogle()
+    if (existing?.uid) return existing
+  }
   if (!isGoogleOauthConfigured()) {
     const dev = { uid: 'dev-local', email: '', name: '' }
     await rememberSession(dev)
@@ -221,39 +246,51 @@ export async function signOutGoogle(): Promise<void> {
   }
 }
 
-const AUTH_MEMO_MS = 30_000
-let mentorAuthInflight: Promise<{ googleAccessToken?: string; idToken?: string }> | null = null
-let mentorAuthAt = 0
+export type MentorAuth = { googleAccessToken?: string; idToken?: string }
 
-async function firebaseIdToken(): Promise<string | undefined> {
-  if (!isFirebaseConfigured()) return undefined
-  try {
-    const user = getFirebaseAuth().currentUser ?? (await currentFirebaseUser())
-    if (user) return user.getIdToken()
-  } catch {
-    /* Firebase restore missed this tick */
+/** No usable sign-in. The student has to sign in again before a session can start. */
+export class SignInRequiredError extends Error {
+  constructor() {
+    super('Sign-in needed. Tap the mic to sign in with Google again.')
   }
-  return undefined
 }
 
-async function getMentorAuthNow(): Promise<{
-  googleAccessToken?: string
-  idToken?: string
-}> {
-  const [idToken, googleAccessToken] = await Promise.all([firebaseIdToken(), silentAccessToken()])
+let mentorAuthInflight: Promise<MentorAuth> | null = null
+
+async function firebaseIdToken(): Promise<string> {
+  let user = await currentFirebaseUser()
+  if (!user) {
+    const accessToken = await silentAccessToken()
+    if (!accessToken) throw new SignInRequiredError()
+    user = await firebaseUserFromGoogleToken(accessToken)
+  }
+  try {
+    return await user.getIdToken()
+  } catch (err) {
+    if (isNetworkError(err)) throw new Error(OFFLINE_MESSAGE)
+    throw new SignInRequiredError()
+  }
+}
+
+async function getMentorAuthNow(): Promise<MentorAuth> {
+  if (isFirebaseConfigured() && isGoogleOauthConfigured() && !IS_LOCAL_SERVER) {
+    return { idToken: await firebaseIdToken() }
+  }
+  // Local development: the FastAPI server may not be able to check Firebase
+  // tokens, so send whatever is available and let it decide.
+  const [idToken, googleAccessToken] = await Promise.all([
+    isFirebaseConfigured() ? firebaseIdToken().catch(() => undefined) : undefined,
+    silentAccessToken(),
+  ])
   return { googleAccessToken: googleAccessToken || undefined, idToken }
 }
 
-/** Silent tokens for session.start. Never opens a popup. */
-export function getMentorAuth(): Promise<{
-  googleAccessToken?: string
-  idToken?: string
-}> {
-  if (mentorAuthInflight && Date.now() - mentorAuthAt < AUTH_MEMO_MS) return mentorAuthInflight
-  mentorAuthAt = Date.now()
-  mentorAuthInflight = getMentorAuthNow().catch((err) => {
+/** Silent tokens for session.start. Never opens a popup; throws when sign-in is needed. */
+export function getMentorAuth(): Promise<MentorAuth> {
+  // Only calls that overlap share a result: Firebase caches its own token, and
+  // a failed or empty result must not outlive a fresh sign-in.
+  mentorAuthInflight ??= getMentorAuthNow().finally(() => {
     mentorAuthInflight = null
-    throw err
   })
   return mentorAuthInflight
 }

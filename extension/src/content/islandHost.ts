@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { unsupportedReason } from '../adapters/problemUrl'
+import { SHOW_ISLAND } from './islandMessages'
 import { TriggerChrome, type TriggerMatch } from './TriggerChrome'
 
 const HOST_ID = 'hackableai-island-host'
@@ -671,6 +672,9 @@ export function injectMentorIsland() {
   islandHooked = true
   hookTriggerInput()
   hookHistory()
+  chrome.runtime.onMessage.addListener((message: { type?: string }) => {
+    if (message?.type === SHOW_ISLAND && onProblemPage() && !islandVisible()) showIsland()
+  })
   const mo = new MutationObserver(() => scheduleEnsure())
   mo.observe(document.documentElement, { childList: true, subtree: true })
   window.addEventListener('popstate', scheduleEnsure)

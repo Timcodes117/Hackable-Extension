@@ -5,7 +5,7 @@ Socratic mentor for coding practice (HackerRank first), from tryhackable. Chrome
 ## Monorepo
 
 ```text
-extension/   # Chrome MV3 side panel + HackerRank adapter
+extension/   # Chrome MV3 floating island + HackerRank and LeetCode adapters
 backend/     # FastAPI WebSocket mentor gateway
 ```
 
@@ -36,7 +36,7 @@ For a store build against the Cloudflare Worker, copy
 put the Worker's `wss://` URL in it, and run `npm run build`. The build fails
 without a `wss://` URL, so it can't ship pointing at localhost.
 
-Load `extension/dist` as an unpacked extension in Chrome, open a HackerRank challenge, start the mentor from the side panel.
+Load `extension/dist` as an unpacked extension in Chrome, open a HackerRank challenge, click **Try Hackable**, then tap the mic to start the mentor.
 
 ## Architecture (MVP)
 
@@ -52,10 +52,9 @@ The FE does **not** attach problem+code to every audio chunk.
 |------|----------------|
 | `session.start` | Full `ProblemContext` once |
 | Before each **Send** / **Talk** | Fresh extract → `context.update` |
-| Manual **Refresh** | Same |
 | Each `user.message` / voice turn | Backend uses **last stored** context |
 
-Backend keeps the latest context in memory and injects it into text prompts / Live updates. Editor changes are picked up on the next turn (or Refresh), not continuously.
+Backend keeps the latest context in memory and injects it into text prompts / Live updates. Editor changes are picked up on the next turn, not continuously.
 
 Practice / prep only — not for proctored employer assessments.
 

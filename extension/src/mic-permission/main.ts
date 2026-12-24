@@ -9,7 +9,7 @@ btn.addEventListener('click', async () => {
     stream.getTracks().forEach((t) => t.stop())
     statusEl.className = 'ok'
     statusEl.textContent =
-      'Microphone allowed. You can close this tab and use Talk in the side panel.'
+      'Microphone allowed. You can close this tab and tap the mic on your problem page.'
   } catch (err) {
     statusEl.className = 'err'
     const msg = err instanceof Error ? err.message : String(err)

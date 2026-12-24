@@ -57,6 +57,11 @@ type Props = {
   onShareTab: () => void
   nextLabel?: string | null
   onNextProblem?: () => void
+  /** Menu actions; left out when they don't apply. */
+  onNewChat?: () => void
+  onClearNotes: () => void
+  onAllowMic?: () => void
+  onAskBeforeSharing?: () => void
   allowShotsOnStart: boolean
   onAllowShotsOnStart: (value: boolean) => void
   banner?: ReactNode
@@ -150,6 +155,10 @@ export function IslandChrome({
   onShareTab,
   nextLabel,
   onNextProblem,
+  onNewChat,
+  onClearNotes,
+  onAllowMic,
+  onAskBeforeSharing,
   allowShotsOnStart,
   onAllowShotsOnStart,
   banner,
@@ -206,7 +215,7 @@ export function IslandChrome({
 
   useEffect(() => {
     const onMsg = (event: MessageEvent<{ type?: string; stop?: boolean; closeMenu?: boolean }>) => {
-      if (event.data?.type !== 'hackableai-island') return
+      if (event.source !== window.parent || event.data?.type !== 'hackableai-island') return
       if (event.data.stop) onStop()
       if (event.data.closeMenu) setMenu(false)
     }
@@ -352,6 +361,10 @@ export function IslandChrome({
           onShareTab={onShareTab}
           nextLabel={nextLabel}
           onNextProblem={onNextProblem}
+          onNewChat={onNewChat}
+          onClearNotes={onClearNotes}
+          onAllowMic={onAllowMic}
+          onAskBeforeSharing={onAskBeforeSharing}
           onStart={onStart}
           onStop={onStop}
           onHide={dismiss}
@@ -382,6 +395,10 @@ function MenuList({
   onShareTab,
   nextLabel,
   onNextProblem,
+  onNewChat,
+  onClearNotes,
+  onAllowMic,
+  onAskBeforeSharing,
   onStart,
   onStop,
   onHide,
@@ -396,6 +413,10 @@ function MenuList({
   onShareTab: () => void
   nextLabel?: string | null
   onNextProblem?: () => void
+  onNewChat?: () => void
+  onClearNotes: () => void
+  onAllowMic?: () => void
+  onAskBeforeSharing?: () => void
   onStart: () => void
   onStop: () => void
   onHide: () => void
@@ -441,6 +462,27 @@ function MenuList({
           Next: {nextLabel}
         </button>
       ) : null}
+      {(
+        [
+          ['Allow microphone', onAllowMic],
+          ['Ask before sharing tab', onAskBeforeSharing],
+          ['Clear mentor notes', onClearNotes],
+          ['New chat', onNewChat],
+        ] as const
+      ).map(([label, action]) =>
+        action ? (
+          <button
+            key={label}
+            type="button"
+            onClick={() => {
+              setMenu(() => false)
+              action()
+            }}
+          >
+            {label}
+          </button>
+        ) : null,
+      )}
       {connected ? (
         <button
           type="button"

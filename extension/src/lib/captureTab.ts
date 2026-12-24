@@ -37,7 +37,7 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } {
   return { mimeType: match[1], base64: match[2] }
 }
 
-/** JPEG of the bound problem tab (not the side panel). */
+/** JPEG of the bound problem tab. */
 export async function captureProblemTab(problemKey?: string | null): Promise<PageShot> {
   const tabId = await getProblemTabId({ problemKey, followActive: false })
   if (tabId == null) throw new Error('Open a problem page first')
@@ -47,10 +47,13 @@ export async function captureProblemTab(problemKey?: string | null): Promise<Pag
     await chrome.tabs.update(tabId, { active: true })
     await new Promise((resolve) => window.setTimeout(resolve, 140))
   }
-  const raw = await chrome.tabs.captureVisibleTab(tab.windowId, {
-    format: 'jpeg',
-    quality: 72,
-  })
+  const raw = await chrome.tabs
+    .captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 72 })
+    .catch((err: unknown) => {
+      // Chrome allows it only after a click on the toolbar icon in this tab.
+      if (!/activeTab/.test(String(err))) throw err
+      throw new Error('Click the Hackable icon in the Chrome toolbar once to allow this, then try Share tab again')
+    })
   if (!raw) throw new Error('Chrome did not return a screenshot')
   const dataUrl = await toJpegDataUrl(raw)
   const parsed = parseDataUrl(dataUrl)
