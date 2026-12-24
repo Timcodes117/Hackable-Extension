@@ -51,6 +51,7 @@ type LcQuestion = {
   topicTags?: LcTag[]
   codeSnippets?: LcSnippet[]
   exampleTestcaseList?: string[]
+  metaData?: string
 }
 
 const apiCache = new Map<string, LcQuestion | null>()
@@ -183,6 +184,7 @@ async function fetchQuestion(slug: string): Promise<LcQuestion | null> {
             topicTags { name slug }
             codeSnippets { lang langSlug code }
             exampleTestcaseList
+            metaData
           }
         }`,
         variables: { titleSlug: slug },
@@ -284,6 +286,7 @@ function applyQuestion(ctx: ProblemContext, question: LcQuestion) {
     ctx.examples = question.exampleTestcaseList.map((t, i) => `Example ${i + 1}:\n${t}`)
   }
   ctx.starter_code = snippetFor(question, ctx.language)
+  if (question.metaData) ctx.meta_data = question.metaData
 }
 
 function extractFromDom(): ProblemContext {
@@ -520,6 +523,8 @@ export async function extractLeetCodeContext(): Promise<ProblemContext> {
   const fromNext = questionFromNextData(slug)
   if (fromNext) {
     applyQuestion(ctx, fromNext)
+    // The page's own data often leaves metaData out, and the code runner needs it.
+    if (!ctx.meta_data) ctx.meta_data = (await fetchQuestion(slug))?.metaData ?? null
     return ctx
   }
   const remote = await fetchQuestion(slug)

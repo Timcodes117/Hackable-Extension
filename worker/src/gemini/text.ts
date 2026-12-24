@@ -51,3 +51,30 @@ export class TextFallback {
     return reply
   }
 }
+
+/** One JSON answer from the text model, with no chat history. Throws on failure. */
+export async function generateJson(apiKey: string, model: string, prompt: string, schema: unknown): Promise<unknown> {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
+    }),
+    signal: AbortSignal.timeout(120_000),
+  })
+  if (!res.ok) throw new Error(`generateContent failed: ${res.status} ${(await res.text()).slice(0, 300)}`)
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>
+  }
+  const text = (data.candidates?.[0]?.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? '')
+    .join('')
+  try {
+    return JSON.parse(text)
+  } catch {
+    // Cut off or malformed: let the caller ask again.
+    return null
+  }
+}

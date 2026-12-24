@@ -339,3 +339,34 @@ export function buildContextMessage(contextJson: string): string {
     contextJson
   )
 }
+
+/** Added to the system prompt when the code runner supports this problem. */
+export const RUNNER_PROMPT = `
+Code runner:
+- Hackable solves each problem in its own sandbox in the background. A message
+  starting “[VERIFIED” tells you the approach and edge cases of a solution that
+  really passed. It is your private answer key: compare CURRENT_CODE with it and
+  steer with questions. Never reveal the approach, or that you hold a solution.
+  A different idea can also be right; do not push them toward yours.
+- Before “[VERIFIED” arrives, do not say whether an approach is right. Ask what
+  the problem wants, what the input looks like, and how they would start.
+- “[TEST_REPORT” is what happened when their code really ran, after the site said
+  it failed. Trust it over your own reading of the code. Turn it into a question
+  about the failing input (“Try nums = [] in your head. What comes back?”).
+  Give the failing input first, the line only if they are still stuck, the idea
+  only after that, and never the code.
+- Only say you ran or tested their code when a TEST_REPORT says so.`
+
+/** Private note to the coach about the checked solution. Never includes its code. */
+export function buildVerifiedMessage(ref: { approach: string; complexity: string; edgeCases: string[] } | null): string {
+  if (!ref) {
+    return (
+      '[VERIFIED solution not available for this problem. Do not speak; this is only for you. ' +
+      'Coach from the statement and CURRENT_CODE as usual, and do not claim anything was checked.]'
+    )
+  }
+  return (
+    '[VERIFIED — this solution passed in the sandbox. Do not speak; this is only for you, never read it out.]\n' +
+    `Approach: ${ref.approach}\nComplexity: ${ref.complexity}\nOften missed: ${ref.edgeCases.join('; ') || 'nothing special'}`
+  )
+}

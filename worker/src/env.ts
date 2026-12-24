@@ -1,9 +1,12 @@
 import type { MentorSession } from './durable/mentorSession'
+import type { CodeRunner } from './runner/container'
 import type { UserSlot } from './durable/userSlot'
 
 export interface Env {
   MENTOR_SESSION: DurableObjectNamespace<MentorSession>
   USER_SLOT: DurableObjectNamespace<UserSlot>
+  /** Optional: without it the coach works as before and never claims to have run code. */
+  CODE_RUNNER?: DurableObjectNamespace<CodeRunner>
   DB: D1Database
   PLAN_CACHE?: KVNamespace
 

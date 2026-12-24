@@ -30,9 +30,27 @@ class_name = "MentorSession"
 name = "USER_SLOT"
 class_name = "UserSlot"
 
+# The code runner: one container per sandbox, started for a run and stopped 15 s
+# after the last one. Needs the Workers Paid plan.
+[[durable_objects.bindings]]
+name = "CODE_RUNNER"
+class_name = "CodeRunner"
+
+[[containers]]
+name = "hackable-code-runner"
+class_name = "CodeRunner"
+scheduling_policy = "durable_object"
+
+[containers.images.runner]
+dockerfile = "./runner/Dockerfile"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MentorSession", "UserSlot"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["CodeRunner"]
 
 [[d1_databases]]
 binding = "DB"

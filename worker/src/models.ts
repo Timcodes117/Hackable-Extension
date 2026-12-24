@@ -22,6 +22,10 @@ export interface ProblemContext {
   run_output: string | null
   /** Hidden code the platform runs around the editor. */
   harness_code: string | null
+  /** LeetCode's metaData JSON: method name and parameter types. */
+  meta_data: string | null
+  /** When the page last showed a new Run/Submit result (ms). Tells apart two identical results. */
+  run_at: number | null
   url: string | null
   next_url: string | null
   next_title: string | null
@@ -164,6 +168,8 @@ export function parseContext(v: unknown): ProblemContext | null {
     current_code: str(v.current_code, 'current_code'),
     run_output: str(v.run_output, 'run_output'),
     harness_code: str(v.harness_code, 'harness_code'),
+    meta_data: str(v.meta_data, 'meta_data', 20_000),
+    run_at: typeof v.run_at === 'number' ? v.run_at : null,
     url: str(v.url, 'url'),
     next_url: str(v.next_url, 'next_url', 500),
     next_title: str(v.next_title, 'next_title', 200),
@@ -252,7 +258,13 @@ export function parseClientMessage(raw: string): ClientMessage {
   }
 }
 
-const VOLATILE: ReadonlySet<keyof ProblemContext> = new Set(['current_code', 'starter_code', 'run_output'])
+const VOLATILE: ReadonlySet<keyof ProblemContext> = new Set([
+  'current_code',
+  'starter_code',
+  'run_output',
+  'meta_data',
+  'run_at',
+])
 
 /** Same field order as Pydantic's model_dump_json, minus the editor fields. */
 export function staticContextJson(ctx: ProblemContext | null): string {
