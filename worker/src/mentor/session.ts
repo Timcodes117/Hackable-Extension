@@ -19,13 +19,17 @@ import {
   type SessionHandoff,
 } from '../models'
 import {
+  RUNNER_PROMPT,
   SOCRATIC_SYSTEM_PROMPT,
   buildContextMessage,
   buildHistoryMessage,
   buildLearnerMessage,
   buildSessionCardMessage,
   buildSiteMessage,
+  buildVerifiedMessage,
 } from '../prompts'
+import { DIAGNOSIS_UNAVAILABLE } from '../runner/diagnose'
+import type { RunnerSession } from '../runner/session'
 import {
   GREETING_PROMPT,
   RECONNECT_NOTE,
@@ -100,6 +104,13 @@ export class MentorBrain {
   private utterances = new UserUtterances()
   private pendingEdits = new Map<string, { resolve: (r: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> }>()
   private lastRunOutput: string | null = null
+  private lastRunAt: number | null = null
+  /** Bumped per site result, so a slow diagnosis can't answer for an older one. */
+  private diagnosisId = 0
+  private diagnosing = false
+  private verifiedNote: string | null = null
+  /** Runner messages waiting for the mentor to stop talking. */
+  private notes: Array<{ text: string; speak: boolean }> = []
   private lastPushed: Fingerprint | null = null
   private needRunReact = false
   private codeRevision = 0
@@ -111,6 +122,7 @@ export class MentorBrain {
     private readonly emit: Emit,
     /** Called once per start, when the mentor is usable (Live up, or text-only). */
     private readonly onReady: (stub: boolean) => void,
+    private readonly runner: RunnerSession | null = null,
   ) {}
 
   // ------------------------------------------------------------------ public
@@ -126,6 +138,7 @@ export class MentorBrain {
     this.learner = args.learner
     this.handoff = args.handoff
     this.lastRunOutput = args.context?.run_output?.trim() || null
+    this.lastRunAt = args.context?.run_at ?? null
     this.lastPushed = null
     this.needRunReact = false
     this.codeRevision = 0
@@ -144,12 +157,18 @@ export class MentorBrain {
       this.emitText(`I can see ${title}. Before coding, what are the inputs and the exact output you need?`)
       return
     }
+    this.prepareRunner()
     void this.runLiveLoop(this.generation)
   }
 
   stop(): void {
     this.stopped = true
     this.generation++
+    this.diagnosisId++
+    this.diagnosing = false
+    this.verifiedNote = null
+    this.notes = []
+    this.runner?.prepare(null, () => undefined)
     this.cancelEditorSync()
     for (const [, p] of this.pendingEdits) {
       clearTimeout(p.timer)
@@ -165,10 +184,18 @@ export class MentorBrain {
 
   updateContext(context: ProblemContext): void {
     this.ctx = context
+    if (this.cfg.apiKey) this.prepareRunner()
     const live = this.live
-    if (!live) return
-    const run = context.run_output?.trim() || null
-    if (run !== null && run !== this.lastRunOutput) {
+    if (!live) {
+      // Text-only mode still diagnoses; a reconnecting voice session catches up on its own.
+      if (this.gaveUp && this.isNewRun(context)) {
+        this.lastRunOutput = context.run_output?.trim() || null
+        this.lastRunAt = context.run_at
+        this.startDiagnosis(context)
+      }
+      return
+    }
+    if (this.isNewRun(context)) {
       this.cancelEditorSync()
       this.pushContext(live)
       return
@@ -277,9 +304,15 @@ export class MentorBrain {
       '\n\n' +
       this.siteBlock() +
       buildContextMessage(staticContextJson(this.ctx)) +
+      this.runnerBlock() +
       this.learnerBlock() +
       this.memoryBlock()
     )
+  }
+
+  private runnerBlock(): string {
+    if (!this.runner?.ready) return ''
+    return `\n\n${RUNNER_PROMPT.trim()}` + (this.verifiedNote ? `\n\n${this.verifiedNote}` : '')
   }
 
   private siteBlock(): string {
@@ -413,8 +446,80 @@ export class MentorBrain {
     }, CODE_IDLE_MS)
   }
 
+  // ----------------------------------------------------------- code runner
+
+  /** Find or make the verified solution for this problem, in the background. */
+  private prepareRunner(): void {
+    this.runner?.prepare(this.ctx, (ref) => {
+      this.verifiedNote = buildVerifiedMessage(ref)
+      this.queueNote(this.verifiedNote, false)
+    })
+  }
+
+  private isNewRun(ctx: ProblemContext): boolean {
+    const run = ctx.run_output?.trim() || null
+    if (run === null) return false
+    // run_at is null for results that were on the page before we started watching.
+    return run !== this.lastRunOutput || (ctx.run_at !== null && ctx.run_at !== this.lastRunAt)
+  }
+
+  /** The site said their code failed: run it to find out on what, then coach from that. */
+  private startDiagnosis(ctx: ProblemContext): void {
+    const id = ++this.diagnosisId
+    this.diagnosing = Boolean(this.runner?.shouldDiagnose(ctx))
+    // A report on the previous attempt would only confuse.
+    this.notes = this.notes.filter((n) => !n.speak)
+    if (!this.diagnosing) return
+    this.emit({ type: 'session.status', text: 'Running your code to find what breaks…' })
+    void this.runner!
+      .diagnose(ctx)
+      .catch((err) => {
+        console.error('Diagnosis failed', (err as Error).message)
+        return DIAGNOSIS_UNAVAILABLE
+      })
+      .then((report) => {
+        if (id !== this.diagnosisId) return
+        this.diagnosing = false
+        this.queueNote(report, true)
+      })
+  }
+
+  private queueNote(text: string, speak: boolean): void {
+    this.notes.push({ text, speak })
+    if (this.gaveUp) void this.answerNotesAsText()
+    else this.flushNotes()
+  }
+
+  /** Text sent while the mentor talks counts as an interruption, so wait for the turn to end. */
+  private flushNotes(): void {
+    const live = this.live
+    if (!live || this.mentorSpeaking) return
+    try {
+      while (this.notes.length) {
+        live.sendRealtimeText(this.notes[0]!.text)
+        this.notes.shift()
+      }
+    } catch (err) {
+      console.error('Could not send runner note', err)
+    }
+  }
+
+  /** Voice is down: the verified note is in the system prompt, so only reports need a reply. */
+  private async answerNotesAsText(): Promise<void> {
+    const reports = this.notes.filter((n) => n.speak)
+    this.notes = []
+    for (const n of reports) this.emitText(await this.generate(this.textWithEditor(n.text)))
+  }
+
   private runCoachPrompt(runOutput: string | null): string {
     const ctx = this.ctx
+    if (this.diagnosing) {
+      return (
+        'The site says it failed. Hackable is now running their code to find ' +
+        'out where, and a TEST_REPORT follows in a few seconds. Say one short ' +
+        'friendly line that you are checking what broke. Do not guess the cause yet.'
+      )
+    }
     if (runLooksSolved(runOutput)) {
       const nxt = ctx?.next_url || ''
       const nxtTitle = (ctx?.next_title || '').trim()
@@ -484,7 +589,7 @@ export class MentorBrain {
     if (this.mentorSpeaking && preferDelta && !force) return
     const code = ctx.current_code || ''
     const run = ctx.run_output?.trim() || null
-    const newRun = run !== null && run !== this.lastRunOutput
+    const newRun = this.isNewRun(ctx)
     const fp: Fingerprint = [ctx.title, ctx.language, code, run]
     const prev = this.lastPushed
     const same = prev !== null && prev.every((v, i) => v === fp[i])
@@ -501,6 +606,8 @@ export class MentorBrain {
     if (force || code !== prevCode) this.codeRevision++
     this.lastPushed = fp
     this.lastRunOutput = run
+    this.lastRunAt = ctx.run_at
+    if (newRun) this.startDiagnosis(ctx)
     if (speak) this.needRunReact = true
     let text: string
     if (useDelta && hunks?.length) text = this.formatEditorDelta(hunks)
@@ -520,6 +627,8 @@ export class MentorBrain {
   // ------------------------------------------------------------------- live
 
   private liveSetup(): LiveSetup {
+    // The system prompt below already carries the verified note.
+    this.notes = this.notes.filter((n) => n.speak)
     return {
       model: `models/${this.cfg.liveModel}`,
       generationConfig: {
@@ -577,6 +686,7 @@ export class MentorBrain {
           this.greeted = true
           this.emitText(await this.generate(this.greetingPrompt()))
         }
+        void this.answerNotesAsText()
         break
       }
       // A planned GoAway reconnect is quick and silent; only report real drops.
@@ -626,6 +736,7 @@ export class MentorBrain {
       this.announceReady(false)
       // Catch edits that arrived while the connection was being set up.
       this.pushContext(conn)
+      this.flushNotes()
       const closed = await conn.closed
       if (!this.stopped && gen === this.generation && !goAway) {
         console.error('Gemini Live connection ended:', closed.message)
@@ -686,7 +797,10 @@ export class MentorBrain {
       this.needRunReact = false
       this.mentorSpeaking = false
       this.emit({ type: 'audio.end' })
-      if (this.live === conn) this.pushContext(conn, { preferDelta: true })
+      if (this.live === conn) {
+        this.pushContext(conn, { preferDelta: true })
+        this.flushNotes()
+      }
     }
   }
 
@@ -744,7 +858,7 @@ export class MentorBrain {
     }
     const prompt = userText + '\n\n[Current problem context JSON]\n' + (this.ctx ? JSON.stringify(this.ctx) : '{}')
     try {
-      const reply = await this.text.generate(SOCRATIC_SYSTEM_PROMPT + this.memoryBlock(), prompt, image)
+      const reply = await this.text.generate(SOCRATIC_SYSTEM_PROMPT + this.runnerBlock() + this.memoryBlock(), prompt, image)
       if (reply) return reply
       if (reply === '') return image ? 'I can see the screenshot — what should we look at first?' : "I'm here — restate the problem in your own words."
     } catch (err) {

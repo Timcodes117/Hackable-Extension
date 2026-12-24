@@ -24,6 +24,8 @@ import {
   openSessionRow,
 } from '../metering'
 import { MentorBrain } from '../mentor/session'
+import { generateJson } from '../gemini/text'
+import { RunnerSession } from '../runner/session'
 import { ValidationError, parseClientMessage, type ClientMessage, type LimitReason, type PlanKind, type ServerMessage } from '../models'
 
 const TICK_MS = 1_000
@@ -197,8 +199,21 @@ export class MentorSession extends DurableObject<Env> {
       { apiKey, liveModel: env.GEMINI_LIVE_MODEL, textModel: env.GEMINI_MODEL, liveApiVersion: env.GEMINI_LIVE_API_VERSION || 'v1alpha' },
       (out) => this.send(out),
       (stub) => this.onMentorReady(stub),
+      this.runnerFor(this.meter.uid, apiKey),
     )
     this.startBrain(msg)
+  }
+
+  private runnerFor(uid: string, apiKey: string | null): RunnerSession | null {
+    const { CODE_RUNNER: runners, DB, GEMINI_MODEL } = this.env
+    if (!runners) return null
+    return new RunnerSession({
+      db: DB,
+      sessionId: this.sessionId,
+      uid,
+      exec: (sandbox, job) => runners.getByName(`${sandbox}:${this.sessionId}`).run(job),
+      generateJson: apiKey ? (prompt, schema) => generateJson(apiKey, GEMINI_MODEL, prompt, schema) : null,
+    })
   }
 
   private startBrain(msg: ClientMessage): void {

@@ -9,6 +9,7 @@ import { isDebug, type Env } from './env'
 
 export { MentorSession } from './durable/mentorSession'
 export { UserSlot } from './durable/userSlot'
+export { CodeRunner } from './runner/container'
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
