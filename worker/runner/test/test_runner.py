@@ -16,11 +16,31 @@ TWO_SUM = {"name": "twoSum", "params": ["integer[]", "integer"], "returns": "int
 REVERSE = {"name": "reverseList", "params": ["ListNode"], "returns": "ListNode"}
 INVERT = {"name": "invertTree", "params": ["TreeNode"], "returns": "TreeNode"}
 ROTATE = {"name": "rotate", "params": ["integer[]", "integer"], "returns": "void", "output_param": 0}
+# What the Worker's cppMain() generates for the methods above.
+CPP_ARGS = {
+    "twoSum": ["std::vector<int>", "int"],
+    "reverseList": ["ListNode*"],
+    "invertTree": ["TreeNode*"],
+    "rotate": ["std::vector<int>", "int"],
+    "pairs": ["std::vector<std::string>"],
+}
+
+
+def cpp_main(meta):
+    args = CPP_ARGS[meta["name"]]
+    read = "".join(f"{t} a{i} = hk::from_json<{t}>(args.items.at({i}));" for i, t in enumerate(args))
+    call = f"Solution().{meta['name']}({', '.join(f'a{i}' for i in range(len(args)))})"
+    write = f"{call}; hk::write_result(a0);" if meta["returns"] == "void" else f"auto r = {call}; hk::write_result(r);"
+    return f'#include "leetcode.h"\nusing namespace std;\n#include "solution.cpp"\nint main() {{ hk::Json args = hk::read_args(); {read} {write} }}\n'
+
+
 GROUP = {"name": "pairs", "params": ["string[]"], "returns": "list<list<string>>"}
 
 
 def run(language, code, tests, meta=None):
     job = {"language": language, "mode": "function" if meta else "stdio", "code": code, "meta": meta, "tests": tests}
+    if meta and language == "cpp":
+        job["main"] = cpp_main(meta)
     p = subprocess.run([sys.executable, "/opt/runner/runner.py"], input=json.dumps(job), capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     out = json.loads(p.stdout)

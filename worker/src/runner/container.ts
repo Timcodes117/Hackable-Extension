@@ -24,6 +24,8 @@ export interface RunnerJob {
   mode: 'stdio' | 'function'
   code: string
   meta: FunctionMeta | null
+  /** C++ function mode only: the main() that calls the method. */
+  main: string | null
   tests: TestInput[]
 }
 

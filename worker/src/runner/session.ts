@@ -3,6 +3,7 @@
 import type { ProblemContext } from '../models'
 import type { RunnerJob, RunnerResult } from './container'
 import { diagnose } from './diagnose'
+import type { Exec } from './provider'
 import { toProblem, type Problem } from './problem'
 import { DRAFT_SCHEMA, loadReference, referenceKey, saveReference, solve, type Reference } from './reference'
 import { readSiteResult, siteTestCase } from './siteResult'
@@ -16,7 +17,7 @@ export interface RunnerDeps {
   sessionId: string
   uid: string
   /** `reference` and `student` are separate sandboxes, so student code never shares one with a solution being checked. */
-  exec: (sandbox: 'reference' | 'student', job: RunnerJob) => Promise<RunnerResult>
+  exec: Exec
   /** Null without a model key: nothing new is solved, stored solutions still work. */
   generateJson: ((prompt: string, schema: unknown) => Promise<unknown>) | null
 }

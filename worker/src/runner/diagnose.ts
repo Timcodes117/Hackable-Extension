@@ -74,7 +74,7 @@ export async function diagnose(
   out.push(
     `${passed} of ${tests.length} tests passed.` +
       (unclear ? ` ${unclear} gave a different answer, which may also be valid.` : '') +
-      (notRun ? ` ${notRun} were not run after a time-out.` : ''),
+      (notRun ? ` ${notRun} could not be checked.` : ''),
   )
 
   const failure = first as { test: (typeof tests)[number]; run: TestRun } | null

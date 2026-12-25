@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
 
-const folder = process.argv[2]
+const folder = process.argv[2] ?? '.'
 const meta = JSON.parse(fs.readFileSync(path.join(folder, 'meta.json'), 'utf8'))
 const source = fs.readFileSync(path.join(folder, 'solution.js'), 'utf8')
 
@@ -83,7 +83,8 @@ try {
   const result = fn(...args)
   const i = meta.output_param ?? 0
   const encoded = meta.returns === 'void' ? encode(args[i], meta.params[i]) : encode(result, meta.returns)
-  fs.writeFileSync(process.env.RESULT_PATH, JSON.stringify(encoded))
+  // The sandbox names a file; OnlineCompiler.io returns what is left in OUTPUT_DIR.
+  fs.writeFileSync(process.env.RESULT_PATH ?? path.join(process.env.OUTPUT_DIR, 'answer.txt'), JSON.stringify(encoded))
 } catch (err) {
   // Only the message and the student's own frames.
   const lines = String((err && err.stack) || err).split('\n')
