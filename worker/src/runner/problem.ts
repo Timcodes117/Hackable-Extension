@@ -166,6 +166,39 @@ export function assemble(p: Problem, code: string): { code: string; lineOffset: 
   return { code: head + code + tail, lineOffset: head.split('\n').length - 1 }
 }
 
+const CPP_TYPES: Record<string, string> = {
+  integer: 'int',
+  long: 'long long',
+  double: 'double',
+  boolean: 'bool',
+  string: 'std::string',
+  character: 'char',
+  ListNode: 'ListNode*',
+  TreeNode: 'TreeNode*',
+}
+
+function cppType(type: string): string {
+  const inner = type.endsWith('[]') ? type.slice(0, -2) : /^list<(.+)>$/.exec(type)?.[1]
+  return inner ? `std::vector<${cppType(inner)}>` : CPP_TYPES[type]!
+}
+
+/** C++ can't look a method up by name, so its caller is written per problem. */
+export function cppMain(meta: FunctionMeta): string {
+  const args = meta.params.map((_, i) => `a${i}`)
+  const call = `Solution().${meta.name}(${args.join(', ')})`
+  return [
+    '#include "leetcode.h"',
+    'using namespace std;',
+    '#include "solution.cpp"',
+    'int main() {',
+    '  hk::Json args = hk::read_args();',
+    ...meta.params.map((p, i) => `  ${cppType(p)} a${i} = hk::from_json<${cppType(p)}>(args.items.at(${i}));`),
+    ...(meta.returns === 'void' ? [`  ${call};`, `  hk::write_result(a${meta.output_param});`] : [`  auto r = ${call};`, '  hk::write_result(r);']),
+    '}',
+    '',
+  ].join('\n')
+}
+
 export function toJob(p: Problem, code: string, tests: TestInput[]): RunnerJob {
   const { paramNames: _names, ...meta } = p.meta ?? { paramNames: [] }
   return {
@@ -173,6 +206,7 @@ export function toJob(p: Problem, code: string, tests: TestInput[]): RunnerJob {
     mode: p.meta ? 'function' : 'stdio',
     code,
     meta: p.meta ? (meta as FunctionMeta) : null,
+    main: p.meta && p.language === 'cpp' ? cppMain(p.meta) : null,
     tests,
   }
 }

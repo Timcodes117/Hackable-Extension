@@ -17,9 +17,13 @@ SESSION_MAX_MINUTES = "20"
 # Comma-separated. Leave empty to allow any chrome-extension:// origin.
 ALLOWED_ORIGINS = ""
 DEBUG = "false"
+# Where students' code runs: "onlinecompiler" (free, for testing), "cloudflare"
+# (the sandbox block below, for launch) or "off".
+CODE_RUNNER_PROVIDER = "onlinecompiler"
 
 # Secrets (set with `wrangler secret put <NAME>`):
 #   GEMINI_API_KEY    server key used for trial and Pro sessions
+#   ONLINECOMPILER_API_KEY  API key from onlinecompiler.io, for CODE_RUNNER_PROVIDER = "onlinecompiler"
 #   HACKABLEAI_TOKEN  optional shared gateway token (it ships inside the extension, so it is not a real secret)
 
 [[durable_objects.bindings]]
@@ -30,27 +34,31 @@ class_name = "MentorSession"
 name = "USER_SLOT"
 class_name = "UserSlot"
 
-# The code runner: one container per sandbox, started for a run and stopped 15 s
-# after the last one. Needs the Workers Paid plan.
-[[durable_objects.bindings]]
-name = "CODE_RUNNER"
-class_name = "CodeRunner"
-
-[[containers]]
-name = "hackable-code-runner"
-class_name = "CodeRunner"
-scheduling_policy = "durable_object"
-
-[containers.images.runner]
-dockerfile = "./runner/Dockerfile"
-
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MentorSession", "UserSlot"]
 
-[[migrations]]
-tag = "v2"
-new_sqlite_classes = ["CodeRunner"]
+# --- Cloudflare sandbox, for launch -------------------------------------------
+# Needs the Workers Paid plan and Docker running when you deploy. On the free plan
+# leave this commented out. To switch: uncomment it, set CODE_RUNNER_PROVIDER to
+# "cloudflare", and deploy.
+#
+# [[durable_objects.bindings]]
+# name = "CODE_RUNNER"
+# class_name = "CodeRunner"
+#
+# [[containers]]
+# name = "hackable-code-runner"
+# class_name = "CodeRunner"
+# scheduling_policy = "durable_object"
+#
+# [containers.images.runner]
+# dockerfile = "./runner/Dockerfile"
+#
+# [[migrations]]
+# tag = "v2"
+# new_sqlite_classes = ["CodeRunner"]
+# ------------------------------------------------------------------------------
 
 [[d1_databases]]
 binding = "DB"

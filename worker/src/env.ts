@@ -5,7 +5,11 @@ import type { UserSlot } from './durable/userSlot'
 export interface Env {
   MENTOR_SESSION: DurableObjectNamespace<MentorSession>
   USER_SLOT: DurableObjectNamespace<UserSlot>
-  /** Optional: without it the coach works as before and never claims to have run code. */
+  /** Where code runs: 'onlinecompiler', 'cloudflare' or 'off'. */
+  CODE_RUNNER_PROVIDER?: string
+  /** Secret, for 'onlinecompiler'. */
+  ONLINECOMPILER_API_KEY?: string
+  /** Only bound when the sandbox block in wrangler.toml is on, for 'cloudflare'. */
   CODE_RUNNER?: DurableObjectNamespace<CodeRunner>
   DB: D1Database
   PLAN_CACHE?: KVNamespace

@@ -9,6 +9,7 @@ Job:
             "function" (LeetCode Solution class, test = list of JSON arguments)
   code      source text
   meta      function mode only: {name, params: [type], returns, output_param}
+  main      C++ function mode only: the main() that calls the method
   tests     list of tests
 Result:
   {"compile_error": str | null,
@@ -179,46 +180,6 @@ def clip_error(text):
 # ------------------------------------------------------------------ languages
 
 
-def cpp_type(name):
-    base = {
-        "integer": "int",
-        "long": "long long",
-        "double": "double",
-        "boolean": "bool",
-        "string": "std::string",
-        "character": "char",
-        "ListNode": "ListNode*",
-        "TreeNode": "TreeNode*",
-    }
-    if name.endswith("[]"):
-        return f"std::vector<{cpp_type(name[:-2])}>"
-    inner = re.fullmatch(r"list<(.+)>", name)
-    if inner:
-        return f"std::vector<{cpp_type(inner.group(1))}>"
-    if name not in base:
-        raise ValueError(f"unsupported type {name}")
-    return base[name]
-
-
-def cpp_main(meta):
-    params = meta["params"]
-    lines = [
-        '#include "leetcode.h"',
-        "using namespace std;",
-        '#include "solution.cpp"',
-        "int main() {",
-        "  hk::Json args = hk::read_args();",
-    ]
-    for i, p in enumerate(params):
-        lines.append(f"  {cpp_type(p)} a{i} = hk::from_json<{cpp_type(p)}>(args.items.at({i}));")
-    call = f"Solution().{meta['name']}({', '.join(f'a{i}' for i in range(len(params)))})"
-    if meta["returns"] == "void":
-        lines += [f"  {call};", f"  hk::write_result(a{meta.get('output_param') or 0});"]
-    else:
-        lines += [f"  auto r = {call};", "  hk::write_result(r);"]
-    return "\n".join(lines + ["}", ""])
-
-
 JAVA_IMPORTS = (
     "import java.util.*; import java.util.function.*; import java.util.stream.*; import java.math.*; "
 )
@@ -269,7 +230,7 @@ def build(job, folder):
         write(folder, "solution.cpp", code)
         source = "solution.cpp"
         if function:
-            write(folder, "main.cpp", cpp_main(meta))
+            write(folder, "main.cpp", job["main"])
             source = "main.cpp"
         # -I puts the precompiled headers ahead of the system ones.
         cmd = [*CXX, "-I", BUILT, "-o", os.path.join(out, "prog"), source]

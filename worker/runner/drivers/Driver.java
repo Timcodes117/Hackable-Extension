@@ -20,11 +20,11 @@ public class Driver {
     private static final int MAX_NODES = 100_000;
 
     public static void main(String[] argv) throws Exception {
-        String meta = Files.readString(Path.of(argv[0], "meta.json"));
-        Matcher nameField = Pattern.compile("\"name\": \"(\\w+)\"").matcher(meta);
+        String meta = Files.readString(Path.of(argv.length > 0 ? argv[0] : ".", "meta.json"));
+        Matcher nameField = Pattern.compile("\"name\":\\s*\"(\\w+)\"").matcher(meta);
         nameField.find();
         String name = nameField.group(1);
-        Matcher outField = Pattern.compile("\"output_param\": (\\d+)").matcher(meta);
+        Matcher outField = Pattern.compile("\"output_param\":\\s*(\\d+)").matcher(meta);
         int outputParam = outField.find() ? Integer.parseInt(outField.group(1)) : 0;
 
         String input = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
@@ -50,7 +50,9 @@ public class Driver {
             StringBuilder out = new StringBuilder();
             encode(isVoid ? args[outputParam] : result, isVoid ? types[outputParam] : method.getGenericReturnType(), out);
             System.out.flush();
-            Files.writeString(Path.of(System.getenv("RESULT_PATH")), out);
+            // The sandbox names a file; OnlineCompiler.io returns what is left in OUTPUT_DIR.
+            String named = System.getenv("RESULT_PATH");
+            Files.writeString(named != null ? Path.of(named) : Path.of(System.getenv("OUTPUT_DIR"), "answer.txt"), out);
         } catch (InvocationTargetException e) {
             // Only the message and the student's own frames.
             Throwable cause = e.getCause();

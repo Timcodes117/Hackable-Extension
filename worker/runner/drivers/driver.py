@@ -94,7 +94,7 @@ def encode(value, kind):
 
 
 def main():
-    folder = sys.argv[1]
+    folder = sys.argv[1] if len(sys.argv) > 1 else "."
     with open(os.path.join(folder, "meta.json")) as f:
         meta = json.load(f)
     with open(os.path.join(folder, "solution.py"), encoding="utf-8") as f:
@@ -125,7 +125,9 @@ def main():
             print(f'  File "solution.py", line {f.lineno}, in {f.name}\n    {f.line}', file=sys.stderr)
         print(f"{type(err).__name__}: {err}", file=sys.stderr)
         sys.exit(1)
-    with open(os.environ["RESULT_PATH"], "w") as f:
+    # The sandbox names a file; OnlineCompiler.io returns what is left in OUTPUT_DIR.
+    path = os.environ.get("RESULT_PATH") or os.path.join(os.environ["OUTPUT_DIR"], "answer.txt")
+    with open(path, "w") as f:
         f.write(text)
 
 

@@ -177,7 +177,9 @@ template <class T> void to_json(std::ostream &o, const T &v) {
 }
 
 template <class T> void write_result(const T &v) {
-  std::ofstream o(getenv("RESULT_PATH"));
+  // The sandbox names a file; OnlineCompiler.io returns what is left in OUTPUT_DIR.
+  const char *named = getenv("RESULT_PATH");
+  std::ofstream o(named ? std::string(named) : std::string(getenv("OUTPUT_DIR")) + "/answer.txt");
   to_json(o, v);
 }
 

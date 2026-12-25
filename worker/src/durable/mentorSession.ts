@@ -25,6 +25,7 @@ import {
 } from '../metering'
 import { MentorBrain } from '../mentor/session'
 import { generateJson } from '../gemini/text'
+import { pickRunner } from '../runner/provider'
 import { RunnerSession } from '../runner/session'
 import { ValidationError, parseClientMessage, type ClientMessage, type LimitReason, type PlanKind, type ServerMessage } from '../models'
 
@@ -205,13 +206,14 @@ export class MentorSession extends DurableObject<Env> {
   }
 
   private runnerFor(uid: string, apiKey: string | null): RunnerSession | null {
-    const { CODE_RUNNER: runners, DB, GEMINI_MODEL } = this.env
-    if (!runners) return null
+    const { DB, GEMINI_MODEL } = this.env
+    const exec = pickRunner(this.env, this.sessionId)
+    if (!exec) return null
     return new RunnerSession({
       db: DB,
       sessionId: this.sessionId,
       uid,
-      exec: (sandbox, job) => runners.getByName(`${sandbox}:${this.sessionId}`).run(job),
+      exec,
       generateJson: apiKey ? (prompt, schema) => generateJson(apiKey, GEMINI_MODEL, prompt, schema) : null,
     })
   }

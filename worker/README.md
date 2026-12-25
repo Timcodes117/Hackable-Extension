@@ -11,7 +11,7 @@ the extension only needs a new `WS_URL`. Two new server messages were added:
 extension ──wss──▶ Worker /ws/mentor ──▶ MentorSession DO (one per socket)
                                           ├─ outbound wss ──▶ Gemini Live
                                           ├─ UserSlot DO (one per user: one live tab)
-                                          ├─ CodeRunner DO ──▶ sandbox container (no network)
+                                          ├─ code runner ──▶ OnlineCompiler.io, or CodeRunner DO + container
                                           └─ D1: users, monthly_usage, sessions, reference_solutions
 ```
 
@@ -53,8 +53,19 @@ minutes: on `goAway` the object reconnects at once with the resume handle, so a
 
 ## Code runner
 
-Python 3, JavaScript, Java and C++ (`runner/`, one image). The code is in
-`src/runner/`; `RunnerSession` ties it to the coach.
+Python 3, JavaScript, Java and C++. The code is in `src/runner/`; `RunnerSession`
+ties it to the coach.
+
+`CODE_RUNNER_PROVIDER` in `wrangler.toml` picks where code runs:
+
+| Value | For | Needs |
+|---|---|---|
+| `onlinecompiler` (default) | Testing. Deploys on Cloudflare's free plan, no Docker | Secret `ONLINECOMPILER_API_KEY` |
+| `cloudflare` | Launch | Workers Paid, Docker when deploying, and the commented sandbox block in `wrangler.toml` |
+| `off` | No runner | Nothing |
+
+If the chosen one isn't set up, the coach works without a runner and the Worker
+log says why.
 
 1. **Solve once.** When a problem opens, the text model writes a solution, an
    independent brute-force checker and edge cases. Both run on the statement's
@@ -71,6 +82,8 @@ Python 3, JavaScript, Java and C++ (`runner/`, one image). The code is in
 Not supported yet: design problems (LRU Cache), problems with a custom judge,
 other languages, Python 2. There the coach works as before and claims nothing.
 
+Limits of the Cloudflare sandbox (`runner/`, one image):
+
 | Limit | Value |
 |---|---|
 | Per test | 2 s of CPU (Java 5 s), up to 4x that on the clock because `basic` has a quarter core; 256 MB |
@@ -81,8 +94,23 @@ other languages, Python 2. There the coach works as before and claims nothing.
 Student code and solutions being checked use separate sandboxes, and expected
 answers never enter either one.
 
-Containers need the **Workers Paid** plan. To deploy without the runner, remove
-the `CODE_RUNNER` binding and the `[[containers]]` block from `wrangler.toml`.
+### OnlineCompiler.io
+
+Add the key in the Cloudflare dashboard: **Workers & Pages** → `hackable-mentor` →
+**Settings** → **Variables and Secrets** → **Add**, type **Secret**, name
+`ONLINECOMPILER_API_KEY`, then **Deploy**. Create the key on onlinecompiler.io under
+**API Keys** (type API, not WebSocket). For local work put it in `.dev.vars`.
+
+- Free plan: 100,000 runs a month, 60 a minute, 4 at once for the whole account,
+  and every test counts as a run. When all slots are busy the Worker waits and
+  retries.
+- Per test: 2 s on the clock (5 s for Java) and 512 MB.
+- They keep code, input and output for 365 days. Say so to testers.
+- HackerRank code writes its answer to the file in `OUTPUT_PATH`, which can't be
+  set there. The Worker swaps it for their own `OUTPUT_DIR` before sending. Code
+  that reaches `OUTPUT_PATH` some unusual way won't run there.
+- The drivers in `runner/drivers` are shared by both runners. After changing one,
+  run `npm run drivers`.
 
 ## Run locally
 
@@ -94,8 +122,7 @@ npm run db:migrate:local
 npm run dev                           # ws://localhost:8787/ws/mentor
 ```
 
-The code runner needs Docker running. Without it, add
-`enable_containers = false` under `[dev]` in `wrangler.toml`.
+Docker is only needed with the `cloudflare` runner.
 
 Build the extension against it by setting `VITE_WS_URL=ws://localhost:8787/ws/mentor` in `extension/.env.localdev` and running `npm run build:local`.
 
@@ -106,7 +133,8 @@ npx wrangler d1 create hackable       # paste database_id into wrangler.toml
 npm run db:migrate:remote
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put HACKABLEAI_TOKEN   # optional; must match the extension
-npm run deploy                        # builds the runner image, so Docker must be running
+npx wrangler secret put ONLINECOMPILER_API_KEY   # or add it in the dashboard
+npm run deploy
 ```
 
 Then set `ALLOWED_ORIGINS=chrome-extension://<your extension id>` in
